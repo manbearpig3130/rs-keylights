@@ -27,7 +27,43 @@ static struct {
 static int g_count, g_failed;
 static const char *g_points[] = {"rr_loop_range", "game_frame", "rr_speed_ratio", NULL};  // (this "build"'s)
 static uint64_t g_addresses[] = {0x1004341a0, 0x10017a020, 0x1002ddd70};  // (the same points' addresses)
-uint64_t rc_slide = 0x5000;  // (the runtime's: the image's addresses to the host's)
+uint64_t rc_slide;  // (the runtime's: the image's addresses to the host's; set so the image's globals are g_globals)
+static uintptr_t g_globals[0x2000];  // the image's globals from 0x1018e0000: the game's (its data, +0x28, its
+#define GAME_GLOBAL (g_globals[0x2410 / 8])  // settings, +0x20) and the UI's (the screen it's on, +0x48, and the
+#define UI_GLOBAL (g_globals[0xf7c8 / 8])    // menu taking UI events, +0x40)
+static unsigned char g_ui[0x50], g_screen[0x100], g_menu[0x10];
+static int g_accepts = 1, g_pause_events, g_keys[64], g_key_count;  // (the menu takes UI events; the pause events
+// it was sent, and the keys typed: code, key code and character)
+static unsigned char g_game_object[0x40], g_game_data[0x40], g_settings[0x40];
+static uint64_t g_picked[2][3];  // what Riff Repeater's menu setters were called with: start, end
+static int g_picks;
+static float g_set_speed = -1.0f;  // and its settings' setters: speed, Accelerator, passes
+static int g_set_accelerator = -1, g_set_passes = -1;
+
+uint64_t rc_call_guest(uint64_t fn, const uint64_t *ints, int nint, const uint64_t *dbls, int ndbl, uint64_t *xmm0) {
+    (void)xmm0;
+    int which = fn - rc_slide == 0x1002b93d0 ? 0 : fn - rc_slide == 0x1002b94d0 ? 1 : -1;
+    if (which >= 0 && nint == 3) {
+        memcpy(g_picked[which], ints, sizeof g_picked[which]);
+        g_picks++;
+    }
+    if (fn - rc_slide == 0x1002b8a40 && nint == 2 && ndbl == 1)
+        memcpy(&g_set_speed, &dbls[0], sizeof g_set_speed);
+    if (fn - rc_slide == 0x1002b8850 && nint == 3)
+        g_set_accelerator = (int)ints[2];
+    if (fn - rc_slide == 0x1002b8f30 && nint == 3)
+        g_set_passes = (int)ints[2];
+    if (fn - rc_slide == 0x1003151a0 && nint >= 1 && ints[0] == (uintptr_t)g_menu)
+        return 0xdead00 | (uint64_t)g_accepts;  // (only al counts)
+    if (fn - rc_slide == 0x100314f70 && nint == 3 && ints[0] == (uintptr_t)g_menu && ints[1] == 0x98 && ints[2] == 0)
+        g_pause_events++;
+    if (fn - rc_slide == 0x100ba1190 && nint == 3 && g_key_count < 20) {
+        g_keys[3 * g_key_count] = (int)ints[0], g_keys[3 * g_key_count + 1] = (int)ints[1];
+        g_keys[3 * g_key_count + 2] = (int)ints[2];
+        g_key_count++;
+    }
+    return 0;
+}
 
 static int add(const char *name, pre_fn pre, post_fn post) {
     for (const char **p = g_points; *p; p++)
@@ -79,6 +115,20 @@ static void frame(void) {
     g_hooks[hook("game_frame")].pre(&c, NULL);
 }
 
+// The game on a screen: its name inside the screen (short), or pointed to
+static void on_screen(const char *name) {
+    static char outside[64];
+    memset(g_screen, 0, sizeof g_screen);
+    if (strlen(name) < 16) {
+        strcpy((char *)g_screen + 0xe0, name);
+        *(uintptr_t *)(g_screen + 0xf8) = (uintptr_t)(g_screen + 0xf0);
+    } else {
+        strcpy(outside, name);
+        *(uintptr_t *)(g_screen + 0xe0) = (uintptr_t)outside;
+        *(uintptr_t *)(g_screen + 0xf8) = (uintptr_t)outside + strlen(outside);
+    }
+}
+
 static void send_command(const char *text, char *reply, size_t size) {
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
     struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons(atoi(getenv("RS_RIFFLOOP_PORT"))),
@@ -122,22 +172,27 @@ static int as_it_was(song_t *s) {
 }
 
 int main(int argc, char **argv) {
+    GAME_GLOBAL = (uintptr_t)g_game_object;
+    rc_slide = (uintptr_t)g_globals - 0x1018e0000;  // (before it's loaded: it reads it as it starts)
+    *(uintptr_t *)(g_game_object + 0x28) = (uintptr_t)g_game_data;
+    *(uintptr_t *)(g_game_data + 0x20) = (uintptr_t)g_settings;
     if (argc != 2 || !dlopen(argv[1], RTLD_NOW | RTLD_GLOBAL)) {
         fprintf(stderr, "usage: riffloop_host riffloop.dylib (%s)\n", dlerror());
         return 2;
     }
-    char reply[256];
+    char reply[4096];
     static unsigned char ctl[0x600];
     static song_t song, other;
     song_make(&song, 0x50e6);
     song_make(&other, 0x50e6);
     *(uint64_t *)ctl = 0xc1a55;  // (its class)
+    *(int32_t *)(ctl + 0xc) = 0;  // (its player)
     *(float *)(ctl + 0x4dc) = 50.0f;
     *(uintptr_t *)(ctl + 0x90) = (uintptr_t)song.song;
 
     check(hook("rr_speed_ratio") >= 0 && hook("game_frame") >= 0, "it hooks Riff Repeater's speed and the frames");
     send_command("status", reply, sizeof reply);
-    check(!strcmp(reply, "riffloop hook=1 riff=0 loop=- ctl=0 phrases=-"), reply);
+    check(!strcmp(reply, "riffloop hook=1 riff=0 loop=- ctl=0 phrases=- speed=-1 accel=-1 passes=-1 screen=- keys=0"), reply);
     speed(0x1002b0000, ctl);  // (from elsewhere: not it)
     send_command("loop 42.5 75.5", reply, sizeof reply);
     frame();
@@ -147,8 +202,23 @@ int main(int argc, char **argv) {
     check(start_of(&song, 4) == 42.5f && end_of(&song, 3) == 42.5f && end_of(&song, 8) == 75.5f &&
           start_of(&song, 9) == 75.5f, "the range as phrases of their own: 5 to 9, their neighbours meeting them");
     check(start_of(&song, 5) == 48.0f && end_of(&song, 4) == 48.0f, "the phrases inside it as they were");
+    check(g_picks == 2 && g_picked[0][0] == (uintptr_t)g_settings && g_picked[0][1] == 0 && g_picked[0][2] == 4 &&
+          g_picked[1][2] == 8, "and picked for Riff Repeater (its menu's setters: phrases 4 and 8, from 0)");
+    frame();
+    check(g_picks == 2, "picked once, as it's made");
     send_command("status", reply, sizeof reply);
-    check(!strcmp(reply, "riffloop hook=1 riff=1 loop=42.500,75.500 ctl=1 t=50.000 phrases=5-9"), reply);
+    check(!strcmp(reply, "riffloop hook=1 riff=1 loop=42.500,75.500 ctl=1 t=50.000 from=riff phrases=5-9 speed=-1 accel=-1 "
+                         "passes=-1 screen=- keys=0"), reply);
+
+    send_command("speed 70", reply, sizeof reply);
+    send_command("accel on", reply, sizeof reply);
+    send_command("passes 2", reply, sizeof reply);
+    check(strstr(reply, "speed=70 accel=1 passes=2") != NULL, reply);
+    frame();
+    check(g_set_speed == 70.0f && g_set_accelerator == 1 && g_set_passes == 2,
+          "Riff Repeater's speed, Accelerator and passes set, on the game's thread");
+    send_command("speed 500", reply, sizeof reply);
+    check(!strncmp(reply, "riffloop error", 14), "no speed past 200%");
 
     send_command("loop 41 46", reply, sizeof reply);  // (inside one phrase)
     frame();
@@ -185,8 +255,106 @@ int main(int argc, char **argv) {
     send_command("status", reply, sizeof reply);
     check(strstr(reply, "ctl=0") != NULL, "a controller let go isn't read");
 
+    // Paused and resumed: on a song's screen, its pause event; on its pause screen, Escape (pressed, let go)
+    send_command("pause", reply, sizeof reply);
+    frame();
+    check(g_pause_events == 0, "no UI yet: not paused");
+    *(uintptr_t *)(g_ui + 0x48) = (uintptr_t)g_screen, *(uintptr_t *)(g_ui + 0x40) = (uintptr_t)g_menu;
+    UI_GLOBAL = (uintptr_t)g_ui;
+    on_screen("LearnASong_Game");
+    frame();
+    send_command("status", reply, sizeof reply);
+    check(strstr(reply, " screen=LearnASong_Game") != NULL, reply);
+    send_command("resume", reply, sizeof reply);
+    frame();
+    check(g_key_count == 0, "resumed, playing: nothing typed");
+    send_command("pause", reply, sizeof reply);
+    frame();
+    check(g_pause_events == 1, "paused: the pause event, to the menu taking UI events");
+    frame();
+    check(g_pause_events == 1, "once");
+    on_screen("NonStopPlay_RiffRepeater_Pause");  // (a name too long to be inside the screen)
+    frame();
+    send_command("status", reply, sizeof reply);
+    check(strstr(reply, " screen=NonStopPlay_RiffRepeater_Pause") != NULL, reply);
+    send_command("pause", reply, sizeof reply);
+    frame();
+    check(g_pause_events == 2, "paused already: sent again all the same (as on losing focus: the game's to take)");
+    send_command("resume", reply, sizeof reply);
+    frame();
+    check(g_key_count == 1 && g_keys[0] == 1 && g_keys[1] == 53 && g_keys[2] == 0x1b, "resumed: Escape pressed");
+    frame();
+    check(g_key_count == 2 && g_keys[3] == 2 && g_keys[4] == 53, "and let go the next frame");
+    on_screen("LearnASong_Game");
+    g_accepts = 0;
+    send_command("pause", reply, sizeof reply);
+    frame();
+    check(g_pause_events == 2, "a menu not taking UI events: not sent it");
+    on_screen("LearnASong_RiffRepeater");
+    g_accepts = 1;
+    send_command("pause", reply, sizeof reply);
+    frame();
+    check(g_pause_events == 3, "on any screen, sent to the menu taking UI events (as on losing focus)");
+
+    // Keys typed, as on the keyboard: one at a time, pressed a frame then let go
+    g_key_count = 0;
+    send_command("key down", reply, sizeof reply);
+    send_command("key down", reply, sizeof reply);
+    send_command("key enter", reply, sizeof reply);
+    check(strstr(reply, "riffloop hook=1") == reply && strstr(reply, " keys=3"), reply);
+    for (int i = 0; i < 6; i++)
+        frame();
+    check(g_key_count == 6 && g_keys[0] == 1 && g_keys[1] == 125 && g_keys[2] == 0xf701 && g_keys[3] == 2 &&
+          g_keys[4] == 125 && g_keys[6] == 1 && g_keys[7] == 125 && g_keys[9] == 2 && g_keys[12] == 1 &&
+          g_keys[13] == 36 && g_keys[14] == 0x0d && g_keys[15] == 2, "down, down, enter: each pressed and let go");
+    frame();
+    check(g_key_count == 6, "and nothing more");
+    send_command("key space", reply, sizeof reply);
+    check(!strncmp(reply, "riffloop error", 14), "a key it hasn't isn't typed");
+    send_command("key pagedown", reply, sizeof reply);
+    frame();
+    check(g_key_count == 7 && g_keys[18] == 1 && g_keys[19] == 121 && g_keys[20] == 0xf72d, "page down");
+    frame();
+    for (int i = 0; i < 65; i++)
+        send_command("key up", reply, sizeof reply);
+    check(!strncmp(reply, "riffloop error", 14), "nor more than 64 waiting");
+    for (int i = 0; i < 140; i++)
+        frame();
+
     send_command("loop 20 10", reply, sizeof reply);
     check(!strncmp(reply, "riffloop error", 14), "an end before the start is refused");
+    send_command("probe", reply, sizeof reply);
+    check(!strcmp(reply, "probe ctl=0"), reply);  // (the controller let go, above)
+    *(uint64_t *)ctl = 0xc1a55;
+    speed(0x1004368bb, ctl);
+    send_command("probe", reply, sizeof reply);
+    check(!strncmp(reply, "probe ctl=1 0x400=0 ", 20) && strstr(reply, " 0x4dc=50 ") && strstr(reply, " 0x6fc=0"),
+          "probe: the controller's floats");
+
+    // Outside Riff Repeater: the song's playback found by its class in memory, while a song's screen shows
+    static unsigned char *volatile kept;  // (its address kept: else it's optimised away, nothing here reading it)
+    unsigned char *played = kept = calloc(1, 0x600);  // (on the heap, as the game's are)
+    static song_t its;
+    song_make(&its, 0x50e6);
+    *(uint64_t *)ctl = 0xf7ee;  // (Riff Repeater's let go)
+    *(uint64_t *)played = rc_slide + 0x101800980;
+    *(uintptr_t *)(played + 0x90) = (uintptr_t)its.song;
+    *(float *)(played + 0x4dc) = 33.0f;
+    on_screen("LearnASong_Game");
+    frame();
+    reply[0] = 0;
+    for (int i = 0; i < 50 && !strstr(reply, "t=33.000"); i++) {
+        usleep(100000);
+        send_command("status", reply, sizeof reply);
+    }
+    check(strstr(reply, "ctl=1 t=33.000 from=scan") != NULL, reply);
+    *(float *)(played + 0x4dc) = 34.5f;  // (stepped through, paused)
+    send_command("status", reply, sizeof reply);
+    check(strstr(reply, "t=34.500 from=scan") != NULL, "its time as it goes");
+    *(uint64_t *)played = 0x1234;  // let go
+    send_command("status", reply, sizeof reply);
+    check(strstr(reply, "ctl=0") != NULL, "let go: not read");
+
     send_command("dance", reply, sizeof reply);
     check(!strncmp(reply, "riffloop error", 14), "so is what isn't a command");
     return g_failed;

@@ -7,7 +7,8 @@
 // lost), and the phrase it ends in ends at its end (the next starting there). Picked in Riff Repeater, it loops just
 // that, the game doing the rest (its count-in, rewind, Accelerator and Leveller); the table's put back as it was
 // once the range is off, or another song plays. Riff Repeater keeps the times it was given as they're picked:
-// moving the range, pick it again.
+// moving the range, pick it again. Made, its phrases are what Riff Repeater has picked (its own settings, as its
+// menu sets them), so its menu opens on them.
 //
 // The song is found from the song's playback controller, seen as the game asks for Riff Repeater's speed (the
 // rr_speed_ratio hook point); its table is changed on the game's thread (game_frame), so any RS Re-ARMed with mods
@@ -16,19 +17,36 @@
 // Set over UDP on 127.0.0.1, port 9939 (RS_RIFFLOOP_PORT), a command a datagram:
 //   loop A B   the range, from A to B (seconds into the song, A before B)
 //   off        none: the song's phrases as they were
+//   speed P    Riff Repeater's speed, P percent (its Accelerator's start, and where it is)
+//   accel on   its Accelerator on (or off): a little faster each time through
+//   passes N   times through before each speed-up
+//   pause      the song paused, as the game pauses it when it loses focus (whatever the screen: the game's own
+//              screens take it or not)
+//   resume     the song going on, as Escape does on its pause screen (on that screen only)
+//   key K      a key typed, as on the computer's keyboard: up, down, left, right, enter, escape, pageup or
+//              pagedown (each one
+//              pressed for a frame, then let go; KEYS_WAITING at most waiting)
 //   status     nothing changed
+//   probe      (to find things out) the playback controller's floats from PROBE_FROM to PROBE_TO, instead of
+//              the state: "probe ctl=1 0x400=12.5 0x404=..." (ctl=0: none)
 // Each is answered, to the sender, with the state: "riffloop hook=1 riff=1 loop=12.500,20.250 ctl=1 t=13.204
-// phrases=5-6", hook=0 meaning the game hasn't the hook points it needs (not an RS Re-ARMed with mods), riff whether
-// the range is phrases of its own now (phrases: which, from 1), loop "-" without a range, and t where the song is
-// (ctl=0: no song seen yet). What it does goes to the game's log (logs/last-run.log).
+// phrases=5-6 ... screen=LearnASong_Game", hook=0 meaning the game hasn't the hook points it needs (not an RS
+// Re-ARMed with mods), riff whether the range is phrases of its own now (phrases: which, from 1), loop "-" without a
+// range, t where the song is (ctl=0: no song seen yet; from: Riff Repeater's controller, or one found in the game's
+// memory outside it), and screen the game's screen ("-": none yet): a song playing,
+// "..._Game" (LearnASong_Game, NonStopPlay_Game...), paused, "..._Pause"; and keys how many keys are waiting to be
+// typed. What it does goes to the game's log (logs/last-run.log).
 #include <arpa/inet.h>
 #include <dlfcn.h>
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -47,6 +65,39 @@
 #define PHRASE_START 0x24  // each one's start
 #define PHRASE_END 0x28    // and end (seconds)
 #define MOST_PHRASES 4000  // (more: it isn't one)
+// Riff Repeater's picked phrases: the game's settings (the game's +0x28, then +0x20), set for a player (the
+// controller's) by its menu's setters (settings, player, phrase: from 0)
+#define GAME 0x1018e2410
+#define GAME_DATA 0x28
+#define DATA_SETTINGS 0x20
+#define PLAYER 0xc
+#define PICK_FIRST 0x1002b93d0
+#define PICK_LAST 0x1002b94d0
+#define SET_SPEED 0x1002b8a40     // (settings, player, float percent): its Accelerator's start and where it is
+#define SET_ACCELERATOR 0x1002b8850  // (settings, player, bool)
+#define SET_PASSES 0x1002b8f30    // (settings, player, int): times through before each speed-up
+// The game's screens: its UI (a global), the screen it's on (+0x48) and that one's name (a string at +0xe0, there
+// while its +0xf8 is its +0xf0, else a pointer to it there), and the menu taking UI events (+0x40)
+#define UI 0x1018ef7c8
+#define UI_SCREEN 0x48
+#define UI_MENU 0x40
+#define SCREEN_NAME 0xe0
+#define SCREEN_NAME_END 0xf8
+#define SCREEN_NAME_INSIDE 0xf0
+#define UI_ACCEPTS 0x1003151a0  // (menu): whether it takes UI events
+#define UI_EVENT 0x100314f70    // (menu, event, 0): one, as the game's sent on losing focus: PAUSE_EVENT
+#define PAUSE_EVENT 0x98
+#define INPUT_SINK 0x100ba1190  // (code: KEY_DOWN or KEY_UP, the macOS key code, its character): a key, as typed
+#define KEY_DOWN 1
+#define KEY_UP 2
+#define KEYS_WAITING 64
+static const struct {
+    const char *name;
+    int code, character;  // (the macOS key code, and the character typing it gives)
+} KEYS[] = {{"up", 126, 0xf700},   {"down", 125, 0xf701},  {"left", 123, 0xf702},
+            {"right", 124, 0xf703}, {"enter", 36, 0x0d},    {"escape", 53, 0x1b},
+            {"pageup", 116, 0xf72c}, {"pagedown", 121, 0xf72d}};
+enum { ESCAPE = 5 };
 
 // The head of the runtime's rc_ctx (runtime/rc.h): the guest's registers, rax rcx rdx rbx rsp rbp rsi rdi ...
 typedef struct {
@@ -75,6 +126,17 @@ static struct {
     float *at, was;
 } g_changed[4];
 static int g_changes;
+static int g_to_pick;  // made: the phrases to be picked (on the game's thread, unlocked)
+// Riff Repeater's settings to set (on the game's thread, unlocked), and as last set (-1: not)
+static float g_speed = -1.0f;
+static int g_accelerator = -1, g_passes = -1, g_to_set;
+typedef uint64_t (*call_guest_fn)(uint64_t fn, const uint64_t *ints, int nint, const uint64_t *dbls, int ndbl,
+                                  uint64_t *xmm0);
+static call_guest_fn g_call_guest;  // the runtime's rc_call_guest
+static char g_screen[64];  // the game's screen, as it was last frame ("": none yet)
+static int g_to_pause, g_to_resume;  // asked for (on the game's thread, unlocked)
+static int g_keys[KEYS_WAITING], g_keys_waiting;  // keys to type (KEYS' indices), the first next
+static int g_key_down = -1;  // a key pressed last frame (on the game's thread): let go this one
 
 static int speed_pre(void *c, void *user) {
     (void)user;
@@ -94,6 +156,121 @@ static int speed_pre(void *c, void *user) {
 // (Locked.) The controller, while it's still one; 0 if there's none
 static uintptr_t controller(void) {
     return g_controller && *(uint64_t *)g_controller == g_controller_class ? g_controller : 0;
+}
+
+// Outside Riff Repeater nothing hooked is handed the song's playback controller: it's looked for in the game's
+// memory instead (SCAN_EVERY seconds, while a song's screen shows without one), by its class: the tables of the
+// three kinds there are (as the image has them; a controller let go has its base's, so one of these is one in use)
+static const uint64_t PLAYBACK_CLASSES[] = {0x101800980, 0x101808448, 0x1017fef30};
+#define CLASSES (sizeof PLAYBACK_CLASSES / sizeof PLAYBACK_CLASSES[0])
+#define SCAN_EVERY 1
+#define SCAN_AGAIN 5  // seconds before another search, one finding none (on the same screen)
+#define SCAN_CHUNK ((size_t)4 << 20)
+static uintptr_t g_found;  // the one found, while it's still one (its class)
+static uint64_t g_found_class;
+static int g_scans;  // searches made
+
+static uintptr_t found(void) {  // (locked)
+    return g_found && *(uint64_t *)g_found == g_found_class ? g_found : 0;
+}
+
+// (Locked.) The song's playback: Riff Repeater's controller, else one found; 0 if there's none
+static uintptr_t playback(void) {
+    uintptr_t ctl = controller();
+    return ctl ? ctl : found();
+}
+
+// Memory read without touching it (an address gone, or never there, is just that): 1 if it was
+static int peek(uintptr_t at, void *out, size_t size) {
+    mach_vm_size_t got = 0;
+    return mach_vm_read_overwrite(mach_task_self(), at, size, (mach_vm_address_t)(uintptr_t)out, &got) ==
+               KERN_SUCCESS && got == size;
+}
+
+// Whether what's at an address has a controller's song (with a table of phrases) and a time
+static int looks_like_playback(uintptr_t at) {
+    uintptr_t song = 0, phrases[2];
+    float t;
+    if (!peek(at + SONG, &song, sizeof song) || !song || !peek(song + PHRASES, phrases, sizeof phrases) ||
+        !peek(at + SONG_TIME, &t, sizeof t))
+        return 0;
+    size_t bytes = phrases[1] - phrases[0];
+    return phrases[0] && phrases[1] > phrases[0] && bytes % PHRASE_SIZE == 0 && bytes / PHRASE_SIZE <= MOST_PHRASES &&
+           t > -60.0f && t < 36000.0f;
+}
+
+// The game's writable memory searched for a controller in use (its class there and then too); 0 if there's none
+static uintptr_t scan(uint64_t *class) {
+    static uint64_t *chunk;  // (a page at a time, copied)
+    static char resident[SCAN_CHUNK / 4096];  // (whether each page of a chunk is in memory)
+    if (!chunk && (chunk = mmap(NULL, vm_page_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0)) ==
+                      MAP_FAILED)
+        chunk = NULL;
+    if (!chunk)
+        return 0;
+    uint64_t want[CLASSES];
+    for (size_t i = 0; i < CLASSES; i++)
+        want[i] = g_slide + PLAYBACK_CLASSES[i];
+    mach_vm_address_t region = 0;
+    mach_vm_size_t size = 0;
+    for (;; region += size) {
+        vm_region_extended_info_data_t info;
+        mach_msg_type_number_t count = VM_REGION_EXTENDED_INFO_COUNT;
+        mach_port_t object;
+        if (mach_vm_region(mach_task_self(), &region, &size, VM_REGION_EXTENDED_INFO, (vm_region_info_t)&info, &count,
+                           &object) != KERN_SUCCESS)
+            return 0;
+        if ((info.protection & (VM_PROT_READ | VM_PROT_WRITE)) != (VM_PROT_READ | VM_PROT_WRITE) ||
+            !info.pages_resident)  // (only memory in use)
+            continue;
+        for (mach_vm_size_t from = 0; from < size; from += SCAN_CHUNK) {
+            size_t n = size - from < SCAN_CHUNK ? (size_t)(size - from) : SCAN_CHUNK, page = vm_page_size;
+            if (mincore((void *)(uintptr_t)(region + from), n, resident) != 0)
+                continue;
+            for (size_t p = 0; p < n / page; p++) {  // (only pages in memory: the rest isn't touched)
+                if (!(resident[p] & MINCORE_INCORE) || !peek(region + from + p * page, chunk, page))
+                    continue;
+                for (size_t i = 0; i < page / 8; i++)
+                    for (size_t k = 0; k < CLASSES; k++)
+                        if (chunk[i] == want[k]) {
+                            uintptr_t at = (uintptr_t)(region + from + p * page + i * 8);
+                            if ((at < (uintptr_t)chunk || at >= (uintptr_t)chunk + page) && looks_like_playback(at)) {
+                                *class = want[k];
+                                return at;
+                            }
+                        }
+            }
+        }
+    }
+}
+
+static int ends_with(const char *text, const char *end);
+
+static void *look_for_playback(void *arg) {
+    (void)arg;
+    char failed_on[sizeof g_screen] = "";  // (the screen a search found none on, and for how long it waits)
+    int wait = 0;
+    for (;;) {
+        sleep(SCAN_EVERY);
+        pthread_mutex_lock(&g_lock);
+        int wanted = !playback() && (ends_with(g_screen, "_Game") || ends_with(g_screen, "_Pause"));
+        if (strcmp(g_screen, failed_on))
+            wait = 0;
+        pthread_mutex_unlock(&g_lock);
+        if (!wanted || (wait > 0 && wait--))
+            continue;
+        uint64_t class = 0;
+        uintptr_t at = scan(&class);
+        pthread_mutex_lock(&g_lock);
+        g_found = at, g_found_class = class, g_scans++;
+        if (!at)
+            memcpy(failed_on, g_screen, sizeof failed_on), wait = SCAN_AGAIN / SCAN_EVERY;
+        pthread_mutex_unlock(&g_lock);
+        if (at)
+            fprintf(stderr, LOG_PREFIX "the song's playback found (class %llx)\n",
+                    (unsigned long long)(class - g_slide));
+    }
+    return NULL;
 }
 
 // (Locked.) A song's phrases: the first record, and how many; 0 if it hasn't a table of them that looks like one
@@ -152,15 +329,124 @@ static void make(uintptr_t song) {
     change(phrase_time(first, to, PHRASE_END), g_b);
     if (to + 1 < count)
         change(phrase_time(first, to + 1, PHRASE_START), g_b);
-    g_first = from, g_last = to;
+    g_first = from, g_last = to, g_to_pick = 1;
     fprintf(stderr, LOG_PREFIX "%.3f-%.3f s: phrases %d-%d now (pick them in Riff Repeater)\n", g_a, g_b, from + 1,
             to + 1);
 }
 
-// Once a frame, on the game's thread: the song's table with the range as phrases of their own (made again as it
-// moves, or another song plays), or as it was
+// (On the game's thread, unlocked.) Riff Repeater's picked phrases set, as its menu sets them
+static uintptr_t game_settings(void) {
+    uintptr_t game = *(uintptr_t *)(g_slide + GAME), data = game ? *(uintptr_t *)(game + GAME_DATA) : 0;
+    return data ? *(uintptr_t *)(data + DATA_SETTINGS) : 0;
+}
+
+// (On the game's thread, unlocked.) Riff Repeater's settings, as its menu sets them
+static void set_riff(int player, float speed, int accelerator, int passes) {
+    uintptr_t settings = game_settings();
+    if (!settings)
+        return;
+    uint64_t xmm0 = 0;
+    if (speed > 0.0f) {
+        uint64_t args[2] = {settings, (uint64_t)player}, bits = 0;
+        memcpy(&bits, &speed, sizeof speed);  // (a float: the low 32 bits of xmm0)
+        g_call_guest(g_slide + SET_SPEED, args, 2, &bits, 1, &xmm0);
+    }
+    if (accelerator >= 0) {
+        uint64_t args[3] = {settings, (uint64_t)player, (uint64_t)accelerator};
+        g_call_guest(g_slide + SET_ACCELERATOR, args, 3, NULL, 0, &xmm0);
+    }
+    if (passes > 0) {
+        uint64_t args[3] = {settings, (uint64_t)player, (uint64_t)passes};
+        g_call_guest(g_slide + SET_PASSES, args, 3, NULL, 0, &xmm0);
+    }
+    fprintf(stderr, LOG_PREFIX "Riff Repeater: speed %g%%, Accelerator %d, %d passes\n", speed, accelerator, passes);
+}
+
+static void pick_phrases(int player, int first, int last) {
+    uintptr_t settings = game_settings();
+    if (!settings)
+        return;
+    uint64_t xmm0 = 0, from[3] = {settings, (uint64_t)player, (uint64_t)first};
+    uint64_t to[3] = {settings, (uint64_t)player, (uint64_t)last};
+    g_call_guest(g_slide + PICK_FIRST, from, 3, NULL, 0, &xmm0);
+    g_call_guest(g_slide + PICK_LAST, to, 3, NULL, 0, &xmm0);
+    fprintf(stderr, LOG_PREFIX "Riff Repeater's picked phrases: %d-%d\n", first + 1, last + 1);
+}
+
+// (On the game's thread.) The game's UI, the screen it's on and that one's name, as the game finds them ("": none)
+static uintptr_t ui(void) {
+    return *(uintptr_t *)(g_slide + UI);
+}
+
+static void screen_name(char *out, size_t size) {
+    uintptr_t screen = ui() ? *(uintptr_t *)(ui() + UI_SCREEN) : 0;
+    const char *name = NULL;
+    if (screen)
+        name = *(uintptr_t *)(screen + SCREEN_NAME_END) == screen + SCREEN_NAME_INSIDE
+                   ? (const char *)(screen + SCREEN_NAME)
+                   : *(const char **)(screen + SCREEN_NAME);
+    size_t n = 0;
+    for (; name && n + 1 < size && name[n] > ' ' && name[n] < 0x7f; n++)  // (as a word)
+        out[n] = name[n];
+    out[n] = 0;
+}
+
+static int ends_with(const char *text, const char *end) {
+    size_t n = strlen(text), m = strlen(end);
+    return n >= m && !strcmp(text + n - m, end);
+}
+
+// (On the game's thread.) The song paused as the game pauses it when it loses focus: its pause event, to the menu
+// taking UI events (if it takes them)
+static void pause_song(void) {
+    uintptr_t menu = ui() ? *(uintptr_t *)(ui() + UI_MENU) : 0;
+    uint64_t xmm0 = 0, args[3] = {menu, PAUSE_EVENT, 0};
+    if (!menu || !(g_call_guest(g_slide + UI_ACCEPTS, args, 1, NULL, 0, &xmm0) & 0xff))
+        return;
+    g_call_guest(g_slide + UI_EVENT, args, 3, NULL, 0, &xmm0);
+    fprintf(stderr, LOG_PREFIX "paused\n");
+}
+
+// (On the game's thread.) A key pressed (or let go), as typed
+static void type(int key, int code) {
+    uint64_t xmm0 = 0, args[3] = {(uint64_t)code, (uint64_t)KEYS[key].code, (uint64_t)KEYS[key].character};
+    g_call_guest(g_slide + INPUT_SINK, args, 3, NULL, 0, &xmm0);
+}
+
+// (Locked.) A key waiting to be typed; 0, or -1 if too many are
+static int key_waiting(int key) {
+    if (g_keys_waiting == KEYS_WAITING)
+        return -1;
+    g_keys[g_keys_waiting++] = key;
+    return 0;
+}
+
+// Once a frame, on the game's thread: the game's screen seen (paused or resumed, if asked, on the screen for it); the
+// song's table with the range as phrases of their own (made again as it moves, or another song plays), or as it was
 static int frame_pre(void *c, void *user) {
     (void)c, (void)user;
+    char screen[sizeof g_screen];
+    screen_name(screen, sizeof screen);
+    pthread_mutex_lock(&g_lock);
+    memcpy(g_screen, screen, sizeof g_screen);
+    int to_pause = g_to_pause && g_call_guest, to_resume = g_to_resume && g_call_guest, key = -1;
+    g_to_pause = g_to_resume = 0;
+    if (to_resume && ends_with(screen, "_Pause") && key_waiting(ESCAPE) == 0)
+        fprintf(stderr, LOG_PREFIX "resumed (Escape on %s)\n", screen);
+    if (g_key_down < 0 && g_keys_waiting && g_call_guest) {  // (one at a time: pressed a frame, then let go)
+        key = g_keys[0];
+        memmove(g_keys, g_keys + 1, sizeof g_keys[0] * (size_t)--g_keys_waiting);
+    }
+    pthread_mutex_unlock(&g_lock);
+    if (g_key_down >= 0) {
+        type(g_key_down, KEY_UP);
+        g_key_down = -1;
+    } else if (key >= 0) {
+        type(key, KEY_DOWN);
+        g_key_down = key;
+    }
+    if (to_pause)
+        pause_song();
     pthread_mutex_lock(&g_lock);
     uintptr_t ctl = controller(), song = ctl ? *(uintptr_t *)(ctl + SONG) : 0, first;
     if (song && !phrases_of(song, &first))
@@ -172,7 +458,16 @@ static int frame_pre(void *c, void *user) {
         put_back();
         make(song);
     }
+    int pick = g_to_pick && g_call_guest, first_phrase = g_first, last_phrase = g_last;
+    int player = ctl ? *(int32_t *)(ctl + PLAYER) : 0;
+    int set = g_to_set && g_call_guest, accelerator = g_accelerator, passes = g_passes;
+    float speed = g_speed;
+    g_to_pick = 0, g_to_set = 0;
     pthread_mutex_unlock(&g_lock);
+    if (pick)
+        pick_phrases(player, first_phrase, last_phrase);
+    if (set)
+        set_riff(player, speed, accelerator, passes);
     return 0;
 }
 
@@ -181,13 +476,16 @@ static void state(char *out, size_t size) {
     char loop[48] = "-", seen[48] = "ctl=0", made[24] = "-";
     if (g_on)
         snprintf(loop, sizeof loop, "%.3f,%.3f", g_a, g_b);
-    uintptr_t ctl = controller();
+    uintptr_t ctl = playback();
     if (ctl)
-        snprintf(seen, sizeof seen, "ctl=1 t=%.3f", *(float *)(ctl + SONG_TIME));
+        snprintf(seen, sizeof seen, "ctl=1 t=%.3f from=%s", *(float *)(ctl + SONG_TIME),
+                 ctl == controller() ? "riff" : "scan");
     int riff = g_on && g_first >= 0 && g_made_a == g_a && g_made_b == g_b;
     if (riff)
         snprintf(made, sizeof made, "%d-%d", g_first + 1, g_last + 1);
-    snprintf(out, size, "riffloop hook=%d riff=%d loop=%s %s phrases=%s", g_hooked, riff, loop, seen, made);
+    snprintf(out, size, "riffloop hook=%d riff=%d loop=%s %s phrases=%s speed=%g accel=%d passes=%d screen=%s keys=%d",
+             g_hooked, riff, loop, seen, made, g_speed, g_accelerator, g_passes, g_screen[0] ? g_screen : "-",
+             g_keys_waiting);
     pthread_mutex_unlock(&g_lock);
 }
 
@@ -209,20 +507,71 @@ static int command(const char *text) {
         pthread_mutex_unlock(&g_lock);
         return 0;
     }
+    float speed;
+    int passes;
+    if (sscanf(text, "speed %f %c", &speed, &extra) == 1) {
+        if (!(speed >= 10.0f && speed <= 200.0f))
+            return -1;
+        pthread_mutex_lock(&g_lock);
+        g_speed = speed, g_to_set = 1;
+        pthread_mutex_unlock(&g_lock);
+        return 0;
+    }
+    if (!strcmp(text, "accel on") || !strcmp(text, "accel off")) {
+        pthread_mutex_lock(&g_lock);
+        g_accelerator = !strcmp(text, "accel on"), g_to_set = 1;
+        pthread_mutex_unlock(&g_lock);
+        return 0;
+    }
+    if (sscanf(text, "passes %d %c", &passes, &extra) == 1) {
+        if (passes < 1 || passes > 20)
+            return -1;
+        pthread_mutex_lock(&g_lock);
+        g_passes = passes, g_to_set = 1;
+        pthread_mutex_unlock(&g_lock);
+        return 0;
+    }
+    if (!strcmp(text, "pause") || !strcmp(text, "resume")) {
+        pthread_mutex_lock(&g_lock);
+        g_to_pause = !strcmp(text, "pause"), g_to_resume = !g_to_pause;
+        pthread_mutex_unlock(&g_lock);
+        return 0;
+    }
+    for (size_t key = 0; !strncmp(text, "key ", 4) && key < sizeof KEYS / sizeof KEYS[0]; key++)
+        if (!strcmp(text + 4, KEYS[key].name)) {
+            pthread_mutex_lock(&g_lock);
+            int waiting = key_waiting((int)key);
+            pthread_mutex_unlock(&g_lock);
+            return waiting;
+        }
     return strncmp(text, "status", 6) ? -1 : 0;
+}
+
+#define PROBE_FROM 0x400
+#define PROBE_TO 0x700
+
+static void probe(char *out, size_t size) {
+    pthread_mutex_lock(&g_lock);
+    uintptr_t ctl = playback();
+    size_t n = (size_t)snprintf(out, size, "probe ctl=%d", ctl != 0);
+    for (int at = PROBE_FROM; ctl && at < PROBE_TO && n < size; at += 4)
+        n += (size_t)snprintf(out + n, size - n, " 0x%x=%g", at, *(float *)(ctl + at));
+    pthread_mutex_unlock(&g_lock);
 }
 
 static void *listen_for_commands(void *arg) {
     int fd = (int)(intptr_t)arg;
     for (;;) {
-        char text[256], reply[256];
+        char text[256], reply[4096];
         struct sockaddr_in from;
         socklen_t length = sizeof from;
         ssize_t n = recvfrom(fd, text, sizeof text - 1, 0, (struct sockaddr *)&from, &length);
         if (n < 0)
             continue;
         text[n] = 0;
-        if (command(text) < 0)
+        if (!strcmp(text, "probe"))
+            probe(reply, sizeof reply);
+        else if (command(text) < 0)
             snprintf(reply, sizeof reply, "riffloop error: not a command: %.100s", text);
         else
             state(reply, sizeof reply);
@@ -247,6 +596,7 @@ __attribute__((constructor)) static void riffloop_start(void) {
         return;
     }
     g_slide = *slide;
+    g_call_guest = (call_guest_fn)dlsym(RTLD_DEFAULT, "rc_call_guest");
     g_hooked = hook("rr_speed_ratio", RR_SPEED_RATIO, speed_pre, NULL) == 0 &&
                hook("game_frame", GAME_FRAME, frame_pre, NULL) == 0;
     if (!g_hooked)
@@ -265,5 +615,9 @@ __attribute__((constructor)) static void riffloop_start(void) {
     pthread_t thread;
     pthread_create(&thread, NULL, listen_for_commands, (void *)(intptr_t)fd);
     pthread_detach(thread);
+    if (g_hooked) {
+        pthread_create(&thread, NULL, look_for_playback, NULL);
+        pthread_detach(thread);
+    }
     fprintf(stderr, LOG_PREFIX "listening on 127.0.0.1:%d%s\n", port, g_hooked ? "" : " (but off: see above)");
 }
