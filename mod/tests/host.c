@@ -32,6 +32,8 @@ static uintptr_t g_globals[0x2000];  // the image's globals from 0x1018e0000: th
 #define GAME_GLOBAL (g_globals[0x2410 / 8])  // settings, +0x20) and the UI's (the screen it's on, +0x48, and the
 #define UI_GLOBAL (g_globals[0xf7c8 / 8])    // menu taking UI events, +0x40)
 static unsigned char g_ui[0x50], g_screen[0x100], g_menu[0x10];
+static int64_t g_list_moved;  // (the song list's move: how far up, and how often)
+static int g_list_moves;
 static int g_accepts = 1, g_pause_events, g_keys[64], g_key_count;  // (the menu takes UI events; the pause events
 // it was sent, and the keys typed: code, key code and character)
 static unsigned char g_game_object[0x40], g_game_data[0x40], g_settings[0x40];
@@ -57,6 +59,8 @@ uint64_t rc_call_guest(uint64_t fn, const uint64_t *ints, int nint, const uint64
         return 0xdead00 | (uint64_t)g_accepts;  // (only al counts)
     if (fn - rc_slide == 0x100314f70 && nint == 3 && ints[0] == (uintptr_t)g_menu && ints[1] == 0x98 && ints[2] == 0)
         g_pause_events++;
+    if (fn - rc_slide == 0x1002ee890 && nint == 2)
+        g_list_moved = (int64_t)ints[1], g_list_moves++;
     if (fn - rc_slide == 0x100ba1190 && nint == 3 && g_key_count < 20) {
         g_keys[3 * g_key_count] = (int)ints[0], g_keys[3 * g_key_count + 1] = (int)ints[1];
         g_keys[3 * g_key_count + 2] = (int)ints[2];
@@ -383,6 +387,56 @@ int main(int argc, char **argv) {
     snprintf(expected, sizeof expected, "ints 0x%lx=33", (unsigned long)&index[7]);
     send_command("ints list", reply, sizeof reply);
     check(!strcmp(reply, expected), reply);
+
+    static double *volatile focus_kept;
+    double *focus = focus_kept = calloc(1, 4096);
+    focus[3] = 57.0;
+    send_command("dbls 50 70", reply, sizeof reply);
+    check(!strncmp(reply, "ints ", 5) && atol(reply + 5) >= 1, reply);
+    focus[3] = 58.0;
+    send_command("ints more", reply, sizeof reply);
+    focus[3] = 57.0;
+    send_command("ints less", reply, sizeof reply);
+    check(!strcmp(reply, "ints 1"), reply);
+    snprintf(expected, sizeof expected, "ints 0x%lx=57", (unsigned long)&focus[3]);
+    send_command("ints list", reply, sizeof reply);
+    check(!strcmp(reply, expected), reply);
+
+    // Learn a Song's song list: found by its class, the highlighted song read, and another highlighted
+    static unsigned char *volatile list_kept;
+    unsigned char *list = list_kept = calloc(1, 0x400), *rows = calloc(3, 0x20);
+    const char *keys[] = {"3DooAway", "UpintheAir", "AVeryLongSongKeyName"};  // (the last one outside its string)
+    for (int i = 0; i < 3; i++) {
+        unsigned char *row = rows + i * 0x20;
+        char *at = strlen(keys[i]) < 16 ? (char *)row : strdup(keys[i]);
+        strcpy(at, keys[i]);
+        if (at != (char *)row)
+            *(uintptr_t *)row = (uintptr_t)at, *(uintptr_t *)(row + 0x18) = (uintptr_t)at + 32;
+        else
+            *(uintptr_t *)(row + 0x18) = (uintptr_t)row + 0x10;
+        *(uintptr_t *)(row + 0x10) = (uintptr_t)at + strlen(keys[i]);
+    }
+    *(uint64_t *)list = rc_slide + 0x1017fcb40;
+    *(uintptr_t *)(list + 0x320) = (uintptr_t)rows, *(uintptr_t *)(list + 0x328) = (uintptr_t)rows + 3 * 0x20;
+    strcpy((char *)list + 0x2e8, "UpintheAir");
+    *(uintptr_t *)(list + 0x2f8) = (uintptr_t)list + 0x2e8 + 10, *(uintptr_t *)(list + 0x300) = (uintptr_t)list + 0x2f8;
+    send_command("songs", reply, sizeof reply);
+    check(!strcmp(reply, "songs -"), "not on its screen: no list");
+    on_screen("LearnASong_Songs");
+    frame();
+    send_command("songs", reply, sizeof reply);
+    check(!strcmp(reply, "songs row=1 of=3 key=UpintheAir"), reply);
+    send_command("songs list 0 10", reply, sizeof reply);
+    check(!strcmp(reply, "songs of=3 3DooAway UpintheAir AVeryLongSongKeyName"), reply);
+    send_command("focus AVeryLongSongKeyName", reply, sizeof reply);
+    frame();
+    check(g_list_moves == 1 && g_list_moved == -1, "focus: the list's own move, 1 down");
+    send_command("focus 3DooAway", reply, sizeof reply);
+    frame();
+    check(g_list_moves == 2 && g_list_moved == 1, "and 1 up (from where it says it is)");
+    send_command("focus NotASong", reply, sizeof reply);
+    frame();
+    check(g_list_moves == 2, "a key it hasn't: nothing");
 
     send_command("dance", reply, sizeof reply);
     check(!strncmp(reply, "riffloop error", 14), "so is what isn't a command");

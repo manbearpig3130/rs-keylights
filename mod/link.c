@@ -27,6 +27,10 @@
 //              pagedown (each one
 //              pressed for a frame, then let go; KEYS_WAITING at most waiting)
 //   status     nothing changed
+//   songs      Learn a Song's song list (on its screen): "songs row=I of=N key=K", the highlighted song (its row,
+//              from 0, of how many, and its key: the song's, e.g. 3DooAway), "songs -" without it; songs list
+//              FROM N, its keys from row FROM: "songs of=N K1 K2..."
+//   focus K    the song with key K highlighted in it, as its own moves do (with its tick)
 //   probe      (to find things out) the playback controller's floats from PROBE_FROM to PROBE_TO, instead of
 //              the state: "probe ctl=1 0x400=12.5 0x404=..." (ctl=0: none)
 //   ui         (to find things out) where the game's UI, its screen and the menu taking UI events are: "ui
@@ -35,6 +39,7 @@
 //   ints +D    then those changed by D since (D may be 0 or less): "ints N" left; ints more, ints less: up, or
 //              down, by 1 to 3;
 //   ints list  up to 40 of them: "ints 0x...=V ..."
+//   dbls LO HI as ints LO HI, for whole numbers held as doubles (ActionScript's numbers), narrowed as above
 //   refs L H   (to find things out) where memory has pointers from L to H (hex): "refs slide=0x... 0xAT>0xTO ..."
 //   peek A N   (to find things out) N bytes (PEEK_MOST at most) of the game's memory from address A (hex), in
 //              hex: "peek 00ff..." ("peek error": not there)
@@ -280,27 +285,34 @@ static uintptr_t scan(uint64_t *class) {
 #define MOST_HITS ((size_t)8 << 20)
 static struct hit {
     uintptr_t at;
-    int32_t was;
+    double was;
 } *g_hits;
 static size_t g_hit_count;
+static int g_hit_doubles;  // the hits are doubles (whole numbers, as ActionScript has them), not int32s
 struct int_search {
-    int32_t lo, hi;
+    double lo, hi;
 };
 
 static int ints_in_page(uintptr_t at, const uint64_t *page, size_t size, void *user) {
     struct int_search *search = user;
+    if (at >= (uintptr_t)g_hits && at < (uintptr_t)(g_hits + MOST_HITS))
+        return 0;  // (its own: the hits)
     const int32_t *ints = (const int32_t *)page;
-    for (size_t i = 0; i < size / 4; i++)
-        if (ints[i] >= search->lo && ints[i] <= search->hi) {
+    const double *doubles = (const double *)page;
+    size_t width = g_hit_doubles ? 8 : 4;
+    for (size_t i = 0; i < size / width; i++) {
+        double v = g_hit_doubles ? doubles[i] : ints[i];
+        if (v >= search->lo && v <= search->hi && v == (double)(int64_t)v) {
             if (g_hit_count == MOST_HITS)
                 return 1;
-            g_hits[g_hit_count].at = at + i * 4, g_hits[g_hit_count].was = ints[i];
+            g_hits[g_hit_count].at = at + i * width, g_hits[g_hit_count].was = v;
             g_hit_count++;
         }
+    }
     return 0;
 }
 
-static long search_ints(int32_t lo, int32_t hi) {
+static long search_ints(double lo, double hi) {
     if (!g_hits && !(g_hits = malloc(MOST_HITS * sizeof *g_hits)))
         return -1;
     g_hit_count = 0;
@@ -311,14 +323,15 @@ static long search_ints(int32_t lo, int32_t hi) {
 
 static long narrow_ints(int32_t least, int32_t most) {  // (changed by least to most; a page read once for its hits)
     size_t page = vm_page_size, kept = 0;
-    static int32_t copy[16384 / 4];
+    static int64_t copy[16384 / 8];
     uintptr_t read_page = 1;
     int readable = 0;
     for (size_t i = 0; i < g_hit_count && page <= sizeof copy; i++) {
         uintptr_t at = g_hits[i].at, its_page = at & ~(uintptr_t)(page - 1);
         if (its_page != read_page)
             read_page = its_page, readable = peek(its_page, copy, page);
-        int32_t now = readable ? copy[(at - its_page) / 4] : 0;
+        const char *in = (const char *)copy + (at - its_page);
+        double now = !readable ? 0 : g_hit_doubles ? *(const double *)in : *(const int32_t *)in;
         if (readable && now - g_hits[i].was >= least && now - g_hits[i].was <= most)
             g_hits[kept].at = at, g_hits[kept].was = now, kept++;
     }
@@ -503,6 +516,140 @@ static int key_waiting(int key) {
     return 0;
 }
 
+// Learn a Song's song list (its screen, SONG_LIST_SCREEN): an object of its own (SONG_LIST_CLASS), found in the
+// game's memory by its class while the screen shows, with its rows (each starting with its key: the song's, e.g.
+// "3DooAway") and the key of the highlighted one; the game's own method moves the highlight (and its screen, and
+// plays its tick)
+#define SONG_LIST_SCREEN "LearnASong_Songs"
+#define SONG_LIST_CLASS 0x1017fcb40
+#define LIST_FOCUS 0x2e8  // a string: the highlighted row's key
+#define LIST_ROWS 0x320   // a vector of ROW_SIZE-byte rows, each starting with its key (a string)
+#define ROW_SIZE 0x20
+#define MOST_ROWS 100000
+#define LIST_MOVE_UP 0x1002ee890  // (list, n): the highlight n rows up from the one it's on (n < 0: down)
+#define KEY_MOST 128
+static uintptr_t g_list;  // the list, while it's one (its class checked as it's used)
+static char g_focus_to[KEY_MOST];  // a key to highlight (on the game's thread)
+static int g_to_focus;
+
+// A string of the game's (16 bytes inside it while short, else a pointer to it; then its end, and its capacity's
+// end), copied (safely, KEY_MOST - 1 characters at most); 0, or -1 if it isn't one
+static int game_string(uintptr_t at, char *out) {
+    uintptr_t head[4];
+    if (!peek(at, head, sizeof head))
+        return -1;
+    uintptr_t begin = head[3] == at + 0x10 ? at : head[0], end = head[2];
+    if (end < begin || end - begin >= KEY_MOST || (end > begin && !peek(begin, out, end - begin)))
+        return -1;
+    out[end - begin] = 0;
+    return 0;
+}
+
+static int song_list_rows(uintptr_t list, uintptr_t *first) {
+    uintptr_t rows[2];
+    if (!peek(list + LIST_ROWS, rows, sizeof rows) || rows[1] < rows[0] || (rows[1] - rows[0]) % ROW_SIZE ||
+        (rows[1] - rows[0]) / ROW_SIZE > MOST_ROWS)
+        return -1;
+    *first = rows[0];
+    return (int)((rows[1] - rows[0]) / ROW_SIZE);
+}
+
+struct list_search {
+    uint64_t want;
+    uintptr_t at;
+};
+
+// Whether what's at an address is a song list: its class, rows, and a highlighted one (copies of its class, in
+// variables and stacks, have neither)
+static int is_song_list(uintptr_t at) {
+    uint64_t class = 0;
+    uintptr_t first;
+    char key[KEY_MOST];
+    return peek(at, &class, sizeof class) && class == g_slide + SONG_LIST_CLASS && song_list_rows(at, &first) > 0 &&
+           game_string(at + LIST_FOCUS, key) == 0 && key[0];
+}
+
+static int list_in_page(uintptr_t at, const uint64_t *page, size_t size, void *user) {
+    struct list_search *search = user;
+    for (size_t i = 0; i < size / 8; i++)
+        if (page[i] == search->want && is_song_list(at + i * 8)) {
+            search->at = at + i * 8;
+            return 1;
+        }
+    return 0;
+}
+
+// The song list, found (again) if it isn't the one known; 0 if there's none
+static uintptr_t song_list(void) {
+    if (g_list && is_song_list(g_list))
+        return g_list;
+    struct list_search search = {g_slide + SONG_LIST_CLASS, 0};
+    each_page(list_in_page, &search);
+    return g_list = search.at;
+}
+
+// The row a key's on (-1: none), and how many there are: near the last one found first (a step or a flick away, as
+// it's mostly asked), then all of them
+#define NEAR_ROWS 64
+static _Atomic int g_last_row;
+
+static int row_of(uintptr_t list, const char *key, int *count) {
+    uintptr_t first;
+    char row[KEY_MOST];
+    *count = song_list_rows(list, &first);
+    int near = g_last_row;
+    for (int d = 0; d <= NEAR_ROWS; d++)
+        for (int i = near - d; i <= near + d; i += d ? 2 * d : 1)
+            if (i >= 0 && i < *count && game_string(first + (uintptr_t)i * ROW_SIZE, row) == 0 && !strcmp(row, key))
+                return g_last_row = i;
+    for (int i = 0; i < *count; i++)
+        if (game_string(first + (uintptr_t)i * ROW_SIZE, row) == 0 && !strcmp(row, key))
+            return g_last_row = i;
+    return -1;
+}
+
+// (On the game's thread.) A song highlighted, as the list's own moves do
+static void focus_song(const char *key) {
+    uintptr_t list = g_list;
+    char now[KEY_MOST];
+    int count, from, to;
+    if (!list || game_string(list + LIST_FOCUS, now) || (from = row_of(list, now, &count)) < 0 ||
+        (to = row_of(list, key, &count)) < 0 || from == to)
+        return;
+    uint64_t xmm0 = 0, args[2] = {list, (uint64_t)(int64_t)(from - to)};
+    g_call_guest(g_slide + LIST_MOVE_UP, args, 2, NULL, 0, &xmm0);
+}
+
+// (Listener's thread.) "songs row=I of=N key=K" (the highlighted song), or "songs -" without the list; "songs list
+// FROM N" its keys from row FROM; "focus K" a song highlighted (on the game's thread)
+static void songs_command(const char *text, char *out, size_t size) {
+    char screen[sizeof g_screen], key[KEY_MOST];
+    pthread_mutex_lock(&g_lock);
+    memcpy(screen, g_screen, sizeof screen);
+    pthread_mutex_unlock(&g_lock);
+    uintptr_t list = strcmp(screen, SONG_LIST_SCREEN) ? 0 : song_list(), first;
+    int from, n, count;
+    if (!list) {
+        snprintf(out, size, "songs -");
+    } else if (sscanf(text, "songs list %d %d", &from, &n) == 2) {
+        count = song_list_rows(list, &first);
+        size_t k = (size_t)snprintf(out, size, "songs of=%d", count);
+        for (int i = from < 0 ? 0 : from; i < count && i < from + n && k + KEY_MOST + 2 < size; i++)
+            if (game_string(first + (uintptr_t)i * ROW_SIZE, key) == 0)
+                k += (size_t)snprintf(out + k, size - k, " %s", key);
+    } else if (!strncmp(text, "focus ", 6) && strlen(text + 6) < KEY_MOST && !strchr(text + 6, ' ')) {
+        pthread_mutex_lock(&g_lock);
+        strcpy(g_focus_to, text + 6), g_to_focus = 1;
+        pthread_mutex_unlock(&g_lock);
+        snprintf(out, size, "songs focusing %s", text + 6);
+    } else if (game_string(list + LIST_FOCUS, key) == 0) {
+        int row = row_of(list, key, &count);
+        snprintf(out, size, "songs row=%d of=%d key=%s", row, count, key);
+    } else {
+        snprintf(out, size, "songs -");
+    }
+}
+
 // Once a frame, on the game's thread: the game's screen seen (paused or resumed, if asked, on the screen for it); the
 // song's table with the range as phrases of their own (made again as it moves, or another song plays), or as it was
 static int frame_pre(void *c, void *user) {
@@ -529,6 +676,14 @@ static int frame_pre(void *c, void *user) {
     }
     if (to_pause)
         pause_song();
+    pthread_mutex_lock(&g_lock);
+    int to_focus = g_to_focus && g_call_guest && !strcmp(screen, SONG_LIST_SCREEN);
+    char focus_to[KEY_MOST];
+    memcpy(focus_to, g_focus_to, sizeof focus_to);
+    g_to_focus = 0;
+    pthread_mutex_unlock(&g_lock);
+    if (to_focus)
+        focus_song(focus_to);
     pthread_mutex_lock(&g_lock);
     uintptr_t ctl = controller(), song = ctl ? *(uintptr_t *)(ctl + SONG) : 0, first;
     if (song && !phrases_of(song, &first))
@@ -702,8 +857,11 @@ static void refs_command(const char *text, char *out, size_t size) {
 static void ints_command(const char *text, char *out, size_t size) {
     int lo, hi, step;
     char extra;
-    if (sscanf(text, "ints %d %d %c", &lo, &hi, &extra) == 2 && lo <= hi)
+    if ((sscanf(text, "ints %d %d %c", &lo, &hi, &extra) == 2 || sscanf(text, "dbls %d %d %c", &lo, &hi, &extra) == 2) &&
+        lo <= hi) {
+        g_hit_doubles = text[0] == 'd';
         snprintf(out, size, "ints %ld", search_ints(lo, hi));
+    }
     else if (sscanf(text, "ints %d %c", &step, &extra) == 1 && strchr("+-", text[5]))
         snprintf(out, size, "ints %ld", narrow_ints(step, step));
     else if (!strcmp(text, "ints more") || !strcmp(text, "ints less"))
@@ -711,7 +869,7 @@ static void ints_command(const char *text, char *out, size_t size) {
     else if (!strcmp(text, "ints list")) {
         size_t k = (size_t)snprintf(out, size, "ints");
         for (size_t i = 0; i < g_hit_count && i < 40 && k < size; i++)
-            k += (size_t)snprintf(out + k, size - k, " 0x%lx=%d", (unsigned long)g_hits[i].at, g_hits[i].was);
+            k += (size_t)snprintf(out + k, size - k, " 0x%lx=%g", (unsigned long)g_hits[i].at, g_hits[i].was);
     } else
         snprintf(out, size, "ints error");
 }
@@ -733,7 +891,9 @@ static void *listen_for_commands(void *arg) {
             ui_objects(reply, sizeof reply);
         else if (!strncmp(text, "peek ", 5))
             peek_command(text, reply, sizeof reply);
-        else if (!strncmp(text, "ints ", 5))
+        else if (!strncmp(text, "songs", 5) || !strncmp(text, "focus ", 6))
+            songs_command(text, reply, sizeof reply);
+        else if (!strncmp(text, "ints ", 5) || !strncmp(text, "dbls ", 5))
             ints_command(text, reply, sizeof reply);
         else if (!strncmp(text, "refs ", 5))
             refs_command(text, reply, sizeof reply);
