@@ -62,7 +62,10 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
+
+#include "rearmed_loader.h"
 
 #define LOG_PREFIX "[riffloop] "
 #define DEFAULT_PORT 9939
@@ -117,7 +120,7 @@ enum { ESCAPE = 5 };
 typedef struct {
     uint64_t r[16];
 } guest_regs;
-enum { RBX = 3, RSP = 4 };
+enum { RBX = 3, RSP = 4, RSI = 6, RDI = 7 };
 typedef int (*pre_fn)(void *c, void *user);
 typedef void (*post_fn)(void *c, void *user);
 typedef int (*hook_add_name_fn)(const char *name, pre_fn pre, post_fn post, void *user);
@@ -340,18 +343,25 @@ static long narrow_ints(int32_t least, int32_t most) {  // (changed by least to 
 }
 
 static int ends_with(const char *text, const char *end);
+static uintptr_t song_list(void);
+static int is_song_list(uintptr_t at);
+static _Atomic int g_stopping;  // stopped (by the loader, to load it again): its threads end
 
 static void *look_for_playback(void *arg) {
     (void)arg;
     char failed_on[sizeof g_screen] = "";  // (the screen a search found none on, and for how long it waits)
     int wait = 0;
-    for (;;) {
-        sleep(SCAN_EVERY);
+    while (!g_stopping) {
+        for (int tenth = 0; tenth < SCAN_EVERY * 10 && !g_stopping; tenth++)
+            usleep(100000);
         pthread_mutex_lock(&g_lock);
         int wanted = !playback() && (ends_with(g_screen, "_Game") || ends_with(g_screen, "_Pause"));
+        int on_list = !strcmp(g_screen, "LearnASong_Songs");
         if (strcmp(g_screen, failed_on))
             wait = 0;
         pthread_mutex_unlock(&g_lock);
+        if (on_list)
+            song_list();  // (found for the wheel, if it isn't already)
         if (!wanted || (wait > 0 && wait--))
             continue;
         uint64_t class = 0;
@@ -606,6 +616,39 @@ static int row_of(uintptr_t list, const char *key, int *count) {
         if (game_string(first + (uintptr_t)i * ROW_SIZE, row) == 0 && !strcmp(row, key))
             return g_last_row = i;
     return -1;
+}
+
+static int song_list_rows(uintptr_t list, uintptr_t *first);
+
+// (On the game's thread.) The highlight moved n rows up (n < 0: down), to the list's first or last at most
+#define WHEEL_ROWS 1  // rows a step of the mouse's wheel (or a trackpad's) moves it
+static void move_rows(uintptr_t list, int n) {
+    char now[KEY_MOST];
+    int count, from;
+    if (!list || game_string(list + LIST_FOCUS, now) || (from = row_of(list, now, &count)) < 0)
+        return;
+    n = from - n < 0 ? from : from - n >= count ? from - (count - 1) : n;
+    if (!n)
+        return;
+    uint64_t xmm0 = 0, args[2] = {list, (uint64_t)(int64_t)n};
+    g_call_guest(g_slide + LIST_MOVE_UP, args, 2, NULL, 0, &xmm0);
+}
+
+// Input, on the game's thread: on the song list, the mouse's wheel (a step: input code 6, a = 1 up) moves its
+// highlight, as the game's own wheel doesn't
+#define INPUT_WHEEL 6
+
+static int wheel_pre(void *c, void *user) {
+    (void)user;
+    guest_regs *g = c;
+    if ((int)g->r[RDI] != INPUT_WHEEL || !g_call_guest)
+        return 0;  // (never nonzero: that's for a hook that did the call itself)
+    pthread_mutex_lock(&g_lock);
+    int on_list = !strcmp(g_screen, SONG_LIST_SCREEN);
+    pthread_mutex_unlock(&g_lock);
+    if (on_list && g_list && is_song_list(g_list))
+        move_rows(g_list, (int)g->r[RSI] ? WHEEL_ROWS : -WHEEL_ROWS);
+    return 0;
 }
 
 // (On the game's thread.) A song highlighted, as the list's own moves do
@@ -877,7 +920,9 @@ static void ints_command(const char *text, char *out, size_t size) {
 static void *listen_for_commands(void *arg) {
     int fd = (int)(intptr_t)arg;
     static char reply[2 * PEEK_MOST + 64];  // (this thread's)
-    for (;;) {
+    struct timeval wait = {0, 200000};  // (a look at whether it's stopping, this often)
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait);
+    while (!g_stopping) {
         char text[256];
         struct sockaddr_in from;
         socklen_t length = sizeof from;
@@ -906,8 +951,13 @@ static void *listen_for_commands(void *arg) {
     return NULL;
 }
 
-// A hook point added by name (the game's rc_hook_add_name), else by its address (rc_hook_add); 0, or -1
+// A hook point added: the loader's (loaded by it), else the runtime's by name (rc_hook_add_name), else by its address
+// (rc_hook_add); 0, or -1
+static const rearmed_loader_api *g_loader;
+
 static int hook(const char *name, uint64_t vmaddr, pre_fn pre, post_fn post) {
+    if (g_loader)
+        return g_loader->hook(name, vmaddr, (rearmed_pre_fn)pre, (rearmed_post_fn)post, NULL);
     hook_add_name_fn by_name = (hook_add_name_fn)dlsym(RTLD_DEFAULT, "rc_hook_add_name");
     if (by_name)
         return by_name(name, pre, post, NULL);
@@ -915,11 +965,15 @@ static int hook(const char *name, uint64_t vmaddr, pre_fn pre, post_fn post) {
     return by_address ? by_address(vmaddr, pre, post, NULL) : -1;
 }
 
-__attribute__((constructor)) static void riffloop_start(void) {
+static pthread_t g_listener, g_looker;
+static int g_fd = -1, g_threads;
+
+// Started: by its constructor, loaded by the game; by the loader (rearmed_loader.h), loaded by it
+static int start(void) {
     uint64_t *slide = dlsym(RTLD_DEFAULT, "rc_slide");
-    if (!slide || (!dlsym(RTLD_DEFAULT, "rc_hook_add_name") && !dlsym(RTLD_DEFAULT, "rc_hook_add"))) {
+    if (!slide || (!g_loader && !dlsym(RTLD_DEFAULT, "rc_hook_add_name") && !dlsym(RTLD_DEFAULT, "rc_hook_add"))) {
         fprintf(stderr, LOG_PREFIX "not an RS Re-ARMed game with mods (1.2.0 or later): off\n");
-        return;
+        return -1;
     }
     g_slide = *slide;
     g_call_guest = (call_guest_fn)dlsym(RTLD_DEFAULT, "rc_call_guest");
@@ -927,23 +981,52 @@ __attribute__((constructor)) static void riffloop_start(void) {
                hook("game_frame", GAME_FRAME, frame_pre, NULL) == 0;
     if (!g_hooked)
         fprintf(stderr, LOG_PREFIX "this build hasn't the rr_speed_ratio and game_frame hook points: off\n");
+    else if (hook("input_sink", INPUT_SINK, wheel_pre, NULL) != 0)
+        fprintf(stderr, LOG_PREFIX "no input_sink hook point: the song list's wheel as the game has it\n");
     const char *port_text = getenv("RS_RIFFLOOP_PORT");
     int port = port_text ? atoi(port_text) : DEFAULT_PORT;
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
     struct sockaddr_in at = {.sin_family = AF_INET, .sin_port = htons((uint16_t)port),
                              .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    int reuse = 1;
+    if (fd >= 0)
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof reuse);  // (loaded again: at once)
     if (fd < 0 || bind(fd, (struct sockaddr *)&at, sizeof at) < 0) {
         fprintf(stderr, LOG_PREFIX "can't listen on 127.0.0.1:%d\n", port);
         if (fd >= 0)
             close(fd);
-        return;
+        return 0;  // (its hooks still on: the loop made, as asked by nothing)
     }
-    pthread_t thread;
-    pthread_create(&thread, NULL, listen_for_commands, (void *)(intptr_t)fd);
-    pthread_detach(thread);
-    if (g_hooked) {
-        pthread_create(&thread, NULL, look_for_playback, NULL);
-        pthread_detach(thread);
-    }
+    g_fd = fd;
+    g_threads = pthread_create(&g_listener, NULL, listen_for_commands, (void *)(intptr_t)fd) == 0;
+    if (g_threads && g_hooked)
+        g_threads += pthread_create(&g_looker, NULL, look_for_playback, NULL) == 0;
     fprintf(stderr, LOG_PREFIX "listening on 127.0.0.1:%d%s\n", port, g_hooked ? "" : " (but off: see above)");
+    return 0;
+}
+
+__attribute__((constructor)) static void riffloop_load(void) {
+    if (!dlsym(RTLD_DEFAULT, "rearmed_loader"))  // (with the loader there, it starts it)
+        start();
+}
+
+__attribute__((visibility("default"))) int rearmed_mod_start(const rearmed_loader_api *loader) {
+    g_loader = loader;
+    return start();
+}
+
+// Stopped by the loader (its hooks off already): its threads ended, the song's phrases as they were
+__attribute__((visibility("default"))) void rearmed_mod_stop(void) {
+    g_stopping = 1;
+    if (g_threads >= 1)
+        pthread_join(g_listener, NULL);
+    if (g_threads >= 2)
+        pthread_join(g_looker, NULL);
+    if (g_fd >= 0)
+        close(g_fd);
+    pthread_mutex_lock(&g_lock);
+    put_back();
+    pthread_mutex_unlock(&g_lock);
+    free(g_hits);
+    g_hits = NULL;
 }
