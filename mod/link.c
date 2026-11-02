@@ -29,6 +29,15 @@
 //   status     nothing changed
 //   probe      (to find things out) the playback controller's floats from PROBE_FROM to PROBE_TO, instead of
 //              the state: "probe ctl=1 0x400=12.5 0x404=..." (ctl=0: none)
+//   ui         (to find things out) where the game's UI, its screen and the menu taking UI events are: "ui
+//              at=0x... screen=0x... menu=0x..."
+//   ints LO HI (to find things out) the game's memory searched for whole numbers from LO to HI: "ints N" found;
+//   ints +D    then those changed by D since (D may be 0 or less): "ints N" left; ints more, ints less: up, or
+//              down, by 1 to 3;
+//   ints list  up to 40 of them: "ints 0x...=V ..."
+//   refs L H   (to find things out) where memory has pointers from L to H (hex): "refs slide=0x... 0xAT>0xTO ..."
+//   peek A N   (to find things out) N bytes (PEEK_MOST at most) of the game's memory from address A (hex), in
+//              hex: "peek 00ff..." ("peek error": not there)
 // Each is answered, to the sender, with the state: "riffloop hook=1 riff=1 loop=12.500,20.250 ctl=1 t=13.204
 // phrases=5-6 ... screen=LearnASong_Game", hook=0 meaning the game hasn't the hook points it needs (not an RS
 // Re-ARMed with mods), riff whether the range is phrases of its own now (phrases: which, from 1), loop "-" without a
@@ -199,49 +208,122 @@ static int looks_like_playback(uintptr_t at) {
            t > -60.0f && t < 36000.0f;
 }
 
-// The game's writable memory searched for a controller in use (its class there and then too); 0 if there's none
-static uintptr_t scan(uint64_t *class) {
-    static uint64_t *chunk;  // (a page at a time, copied)
-    static char resident[SCAN_CHUNK / 4096];  // (whether each page of a chunk is in memory)
-    if (!chunk && (chunk = mmap(NULL, vm_page_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0)) ==
-                      MAP_FAILED)
-        chunk = NULL;
-    if (!chunk)
-        return 0;
-    uint64_t want[CLASSES];
-    for (size_t i = 0; i < CLASSES; i++)
-        want[i] = g_slide + PLAYBACK_CLASSES[i];
+// Each page of the game's writable memory in use (resident: the rest isn't touched), copied, to a function (its
+// address, the copy, the page's size, and what it's given); it returns nonzero to stop. 0, or -1 if it can't
+typedef int (*page_fn)(uintptr_t at, const uint64_t *page, size_t size, void *user);
+
+static int each_page(page_fn fn, void *user) {
+    size_t page = vm_page_size;
+    uint64_t *copy = mmap(NULL, page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    char *resident = malloc(SCAN_CHUNK / page);
+    int stopped = 0;
+    if (copy == MAP_FAILED || !resident) {
+        free(resident);
+        return copy == MAP_FAILED ? -1 : (munmap(copy, page), -1);
+    }
     mach_vm_address_t region = 0;
     mach_vm_size_t size = 0;
-    for (;; region += size) {
+    for (; !stopped; region += size) {
         vm_region_extended_info_data_t info;
         mach_msg_type_number_t count = VM_REGION_EXTENDED_INFO_COUNT;
         mach_port_t object;
         if (mach_vm_region(mach_task_self(), &region, &size, VM_REGION_EXTENDED_INFO, (vm_region_info_t)&info, &count,
                            &object) != KERN_SUCCESS)
-            return 0;
+            break;
         if ((info.protection & (VM_PROT_READ | VM_PROT_WRITE)) != (VM_PROT_READ | VM_PROT_WRITE) ||
-            !info.pages_resident)  // (only memory in use)
+            !info.pages_resident)
             continue;
-        for (mach_vm_size_t from = 0; from < size; from += SCAN_CHUNK) {
-            size_t n = size - from < SCAN_CHUNK ? (size_t)(size - from) : SCAN_CHUNK, page = vm_page_size;
+        for (mach_vm_size_t from = 0; from < size && !stopped; from += SCAN_CHUNK) {
+            size_t n = size - from < SCAN_CHUNK ? (size_t)(size - from) : SCAN_CHUNK;
             if (mincore((void *)(uintptr_t)(region + from), n, resident) != 0)
                 continue;
-            for (size_t p = 0; p < n / page; p++) {  // (only pages in memory: the rest isn't touched)
-                if (!(resident[p] & MINCORE_INCORE) || !peek(region + from + p * page, chunk, page))
-                    continue;
-                for (size_t i = 0; i < page / 8; i++)
-                    for (size_t k = 0; k < CLASSES; k++)
-                        if (chunk[i] == want[k]) {
-                            uintptr_t at = (uintptr_t)(region + from + p * page + i * 8);
-                            if ((at < (uintptr_t)chunk || at >= (uintptr_t)chunk + page) && looks_like_playback(at)) {
-                                *class = want[k];
-                                return at;
-                            }
-                        }
+            for (size_t p = 0; p < n / page && !stopped; p++) {
+                uintptr_t at = (uintptr_t)(region + from + p * page);
+                if (at != (uintptr_t)copy && resident[p] & MINCORE_INCORE && peek(at, copy, page))
+                    stopped = fn(at, copy, page, user);
             }
         }
     }
+    munmap(copy, page);
+    free(resident);
+    return 0;
+}
+
+// The game's writable memory searched for a controller in use (its class there and then too); 0 if there's none
+struct playback_search {
+    uint64_t want[CLASSES], class;
+    uintptr_t at;
+};
+
+static int playback_in_page(uintptr_t at, const uint64_t *page, size_t size, void *user) {
+    struct playback_search *search = user;
+    for (size_t i = 0; i < size / 8; i++)
+        for (size_t k = 0; k < CLASSES; k++)
+            if (page[i] == search->want[k] && looks_like_playback(at + i * 8)) {
+                search->at = at + i * 8, search->class = search->want[k];
+                return 1;
+            }
+    return 0;
+}
+
+static uintptr_t scan(uint64_t *class) {
+    struct playback_search search = {.at = 0};
+    for (size_t i = 0; i < CLASSES; i++)
+        search.want[i] = g_slide + PLAYBACK_CLASSES[i];
+    each_page(playback_in_page, &search);
+    *class = search.class;
+    return search.at;
+}
+
+// (To find things out, on the listener's thread.) The game's memory searched for whole numbers (int32) from lo to
+// hi, then narrowed to those changed by a step since: where something is that changes as the game's used
+#define MOST_HITS ((size_t)8 << 20)
+static struct hit {
+    uintptr_t at;
+    int32_t was;
+} *g_hits;
+static size_t g_hit_count;
+struct int_search {
+    int32_t lo, hi;
+};
+
+static int ints_in_page(uintptr_t at, const uint64_t *page, size_t size, void *user) {
+    struct int_search *search = user;
+    const int32_t *ints = (const int32_t *)page;
+    for (size_t i = 0; i < size / 4; i++)
+        if (ints[i] >= search->lo && ints[i] <= search->hi) {
+            if (g_hit_count == MOST_HITS)
+                return 1;
+            g_hits[g_hit_count].at = at + i * 4, g_hits[g_hit_count].was = ints[i];
+            g_hit_count++;
+        }
+    return 0;
+}
+
+static long search_ints(int32_t lo, int32_t hi) {
+    if (!g_hits && !(g_hits = malloc(MOST_HITS * sizeof *g_hits)))
+        return -1;
+    g_hit_count = 0;
+    struct int_search search = {lo, hi};
+    each_page(ints_in_page, &search);
+    return (long)g_hit_count;
+}
+
+static long narrow_ints(int32_t least, int32_t most) {  // (changed by least to most; a page read once for its hits)
+    size_t page = vm_page_size, kept = 0;
+    static int32_t copy[16384 / 4];
+    uintptr_t read_page = 1;
+    int readable = 0;
+    for (size_t i = 0; i < g_hit_count && page <= sizeof copy; i++) {
+        uintptr_t at = g_hits[i].at, its_page = at & ~(uintptr_t)(page - 1);
+        if (its_page != read_page)
+            read_page = its_page, readable = peek(its_page, copy, page);
+        int32_t now = readable ? copy[(at - its_page) / 4] : 0;
+        if (readable && now - g_hits[i].was >= least && now - g_hits[i].was <= most)
+            g_hits[kept].at = at, g_hits[kept].was = now, kept++;
+    }
+    g_hit_count = kept;
+    return (long)kept;
 }
 
 static int ends_with(const char *text, const char *end);
@@ -559,10 +641,86 @@ static void probe(char *out, size_t size) {
     pthread_mutex_unlock(&g_lock);
 }
 
+#define PEEK_MOST 8192
+
+static void ui_objects(char *out, size_t size) {
+    uintptr_t at = ui(), screen = 0, menu = 0;
+    if (at && (!peek(at + UI_SCREEN, &screen, sizeof screen) || !peek(at + UI_MENU, &menu, sizeof menu)))
+        screen = menu = 0;
+    snprintf(out, size, "ui at=0x%lx screen=0x%lx menu=0x%lx", (unsigned long)at, (unsigned long)screen,
+             (unsigned long)menu);
+}
+
+static void peek_command(const char *text, char *out, size_t size) {
+    static unsigned char bytes[PEEK_MOST];
+    unsigned long long at = 0, n = 0;
+    if (sscanf(text, "peek %llx %llu", &at, &n) != 2 || !n || n > PEEK_MOST || !peek((uintptr_t)at, bytes, n)) {
+        snprintf(out, size, "peek error");
+        return;
+    }
+    size_t k = (size_t)snprintf(out, size, "peek ");
+    for (size_t i = 0; i < n && k + 3 < size; i++, k += 2)
+        snprintf(out + k, size - k, "%02x", bytes[i]);
+}
+
+// (To find things out.) Where the game's memory has pointers from lo to hi (up to MOST_REFS): what points into
+// something
+#define MOST_REFS 64
+struct ref_search {
+    uint64_t lo, hi;
+    uintptr_t at[MOST_REFS];
+    uint64_t to[MOST_REFS];
+    int count;
+};
+
+static int refs_in_page(uintptr_t at, const uint64_t *page, size_t size, void *user) {
+    struct ref_search *search = user;
+    for (size_t i = 0; i < size / 8; i++)
+        if (page[i] >= search->lo && page[i] <= search->hi) {
+            search->at[search->count] = at + i * 8, search->to[search->count] = page[i];
+            if (++search->count == MOST_REFS)
+                return 1;
+        }
+    return 0;
+}
+
+static void refs_command(const char *text, char *out, size_t size) {
+    static struct ref_search search;
+    unsigned long long lo, hi;
+    if (sscanf(text, "refs %llx %llx", &lo, &hi) != 2 || lo > hi) {
+        snprintf(out, size, "refs error");
+        return;
+    }
+    search.lo = lo, search.hi = hi, search.count = 0;
+    each_page(refs_in_page, &search);
+    size_t k = (size_t)snprintf(out, size, "refs slide=0x%llx", (unsigned long long)g_slide);
+    for (int i = 0; i < search.count && k < size; i++)
+        k += (size_t)snprintf(out + k, size - k, " 0x%lx>0x%llx", (unsigned long)search.at[i],
+                              (unsigned long long)search.to[i]);
+}
+
+static void ints_command(const char *text, char *out, size_t size) {
+    int lo, hi, step;
+    char extra;
+    if (sscanf(text, "ints %d %d %c", &lo, &hi, &extra) == 2 && lo <= hi)
+        snprintf(out, size, "ints %ld", search_ints(lo, hi));
+    else if (sscanf(text, "ints %d %c", &step, &extra) == 1 && strchr("+-", text[5]))
+        snprintf(out, size, "ints %ld", narrow_ints(step, step));
+    else if (!strcmp(text, "ints more") || !strcmp(text, "ints less"))
+        snprintf(out, size, "ints %ld", text[5] == 'm' ? narrow_ints(1, 3) : narrow_ints(-3, -1));
+    else if (!strcmp(text, "ints list")) {
+        size_t k = (size_t)snprintf(out, size, "ints");
+        for (size_t i = 0; i < g_hit_count && i < 40 && k < size; i++)
+            k += (size_t)snprintf(out + k, size - k, " 0x%lx=%d", (unsigned long)g_hits[i].at, g_hits[i].was);
+    } else
+        snprintf(out, size, "ints error");
+}
+
 static void *listen_for_commands(void *arg) {
     int fd = (int)(intptr_t)arg;
+    static char reply[2 * PEEK_MOST + 64];  // (this thread's)
     for (;;) {
-        char text[256], reply[4096];
+        char text[256];
         struct sockaddr_in from;
         socklen_t length = sizeof from;
         ssize_t n = recvfrom(fd, text, sizeof text - 1, 0, (struct sockaddr *)&from, &length);
@@ -571,6 +729,14 @@ static void *listen_for_commands(void *arg) {
         text[n] = 0;
         if (!strcmp(text, "probe"))
             probe(reply, sizeof reply);
+        else if (!strcmp(text, "ui"))
+            ui_objects(reply, sizeof reply);
+        else if (!strncmp(text, "peek ", 5))
+            peek_command(text, reply, sizeof reply);
+        else if (!strncmp(text, "ints ", 5))
+            ints_command(text, reply, sizeof reply);
+        else if (!strncmp(text, "refs ", 5))
+            refs_command(text, reply, sizeof reply);
         else if (command(text) < 0)
             snprintf(reply, sizeof reply, "riffloop error: not a command: %.100s", text);
         else

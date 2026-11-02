@@ -355,6 +355,35 @@ int main(int argc, char **argv) {
     send_command("status", reply, sizeof reply);
     check(strstr(reply, "ctl=0") != NULL, "let go: not read");
 
+    // To find things out: where the UI's objects are, and memory read safely
+    char expected[128];
+    send_command("ui", reply, sizeof reply);
+    snprintf(expected, sizeof expected, "ui at=0x%lx screen=0x%lx menu=0x%lx", (unsigned long)g_ui,
+             (unsigned long)g_screen, (unsigned long)g_menu);
+    check(!strcmp(reply, expected), reply);
+    snprintf(expected, sizeof expected, "peek %lx 4", (unsigned long)(g_screen + 0xe0));
+    send_command(expected, reply, sizeof reply);
+    check(!strcmp(reply, "peek 4c656172"), reply);  // ("Lear")
+    send_command("peek 10 4", reply, sizeof reply);
+    check(!strcmp(reply, "peek error"), "nothing there: an error, not a crash");
+
+    // To find things out: whole numbers searched for, then narrowed as they change
+    static int32_t *volatile index_kept;
+    int32_t *index = index_kept = calloc(1, 4096);
+    index[7] = 31;
+    send_command("ints 25 40", reply, sizeof reply);
+    check(!strncmp(reply, "ints ", 5) && atol(reply + 5) >= 1, reply);
+    index[7] = 32;  // (down)
+    send_command("ints +1", reply, sizeof reply);
+    index[7] = 31;  // (up)
+    send_command("ints -1", reply, sizeof reply);
+    index[7] = 33;  // (down twice)
+    send_command("ints more", reply, sizeof reply);
+    check(!strcmp(reply, "ints 1"), reply);
+    snprintf(expected, sizeof expected, "ints 0x%lx=33", (unsigned long)&index[7]);
+    send_command("ints list", reply, sizeof reply);
+    check(!strcmp(reply, expected), reply);
+
     send_command("dance", reply, sizeof reply);
     check(!strncmp(reply, "riffloop error", 14), "so is what isn't a command");
     return g_failed;
