@@ -28,9 +28,10 @@ static int g_count, g_failed;
 static const char *g_points[] = {"rr_loop_range", "game_frame", "rr_speed_ratio", NULL};  // (this "build"'s)
 static uint64_t g_addresses[] = {0x1004341a0, 0x10017a020, 0x1002ddd70};  // (the same points' addresses)
 uint64_t rc_slide;  // (the runtime's: the image's addresses to the host's; set so the image's globals are g_globals)
-static uintptr_t g_globals[0x2000];  // the image's globals from 0x1018e0000: the game's (its data, +0x28, its
-#define GAME_GLOBAL (g_globals[0x2410 / 8])  // settings, +0x20) and the UI's (the screen it's on, +0x48, and the
-#define UI_GLOBAL (g_globals[0xf7c8 / 8])    // menu taking UI events, +0x40)
+static uintptr_t g_globals[0x10000];  // the image's globals from 0x1018e0000: the game's (its data, +0x28, its
+#define GAME_GLOBAL (g_globals[0x2410 / 8])  // settings, +0x20), the UI's (the screen it's on, +0x48, and the
+#define UI_GLOBAL (g_globals[0xf7c8 / 8])    // menu taking UI events, +0x40), and whether Wwise has started (a bool)
+#define WWISE_READY (*((unsigned char *)g_globals + 0x7eac8))
 static unsigned char g_ui[0x50], g_screen[0x100], g_menu[0x10];
 static int64_t g_list_moved;  // (the song list's move: how far up, and how often)
 static int g_list_moves;
@@ -41,9 +42,17 @@ static uint64_t g_picked[2][3];  // what Riff Repeater's menu setters were calle
 static int g_picks;
 static float g_set_speed = -1.0f;  // and its settings' setters: speed, Accelerator, passes
 static int g_set_accelerator = -1, g_set_passes = -1;
+static unsigned char *g_mixer_menu;  // the mixer menu, open; its Music slider, where the menu's map has it, the
+static unsigned char g_slider[0x100];  // value it was last given, and how often it was shown
+static uintptr_t g_slider_at;
+static float g_slider_value = -1.0f, g_slider_handle = -1.0f;  // (its number; where its handle was put)
+static int g_slider_shows, g_slider_in_map = 1;
+static const char *g_slider_key;
+static unsigned char *g_slider_watched;  // (another slider: Riff Repeater's Speed)
+static float g_music = 80.0f;  // the mixer's Music volume, the profile's option; how often it was set, and asked
+static int g_music_sets, g_music_asks;  // for
 
 uint64_t rc_call_guest(uint64_t fn, const uint64_t *ints, int nint, const uint64_t *dbls, int ndbl, uint64_t *xmm0) {
-    (void)xmm0;
     int which = fn - rc_slide == 0x1002b93d0 ? 0 : fn - rc_slide == 0x1002b94d0 ? 1 : -1;
     if (which >= 0 && nint == 3) {
         memcpy(g_picked[which], ints, sizeof g_picked[which]);
@@ -51,7 +60,16 @@ uint64_t rc_call_guest(uint64_t fn, const uint64_t *ints, int nint, const uint64
     }
     if (fn - rc_slide == 0x1002b8a40 && nint == 2 && ndbl == 1)
         memcpy(&g_set_speed, &dbls[0], sizeof g_set_speed);
-    if (fn - rc_slide == 0x1002b8850 && nint == 3)
+    if (fn - rc_slide == 0x1002b8c30 && nint == 2 && ints[0] == (uintptr_t)g_settings && g_set_speed > 0.0f)
+        memcpy(xmm0, &g_set_speed, sizeof g_set_speed);  // (its speed, as the game has it)
+    if (fn - rc_slide == 0x1002b8900 && ints[0] == (uintptr_t)g_settings) {  // (its Accelerator, as the game has it:
+        // written where it's told to, as the game's does; without that, this stand-in stops as the game would)
+        if (nint != 3 || !ints[2])
+            abort();
+        *(unsigned char *)(uintptr_t)ints[2] = g_set_accelerator > 0;
+        return 0xab01;  // (it has it: only al counts)
+    }
+    if (fn - rc_slide == 0x1002b8990 && nint == 3)
         g_set_accelerator = (int)ints[2];
     if (fn - rc_slide == 0x1002b8f30 && nint == 3)
         g_set_passes = (int)ints[2];
@@ -61,6 +79,30 @@ uint64_t rc_call_guest(uint64_t fn, const uint64_t *ints, int nint, const uint64
         g_pause_events++;
     if (fn - rc_slide == 0x1002ee890 && nint == 2)
         g_list_moved = (int64_t)ints[1], g_list_moves++;
+    if ((fn - rc_slide == 0x1002e6380 || fn - rc_slide == 0x1002e5df0) && nint == 2 && g_mixer_menu &&
+        ints[0] == (uintptr_t)g_mixer_menu + 0x88) {  // (its map of sliders: found, and where its pointer is)
+        g_slider_key = *(const char **)(uintptr_t)ints[1];
+        if (fn - rc_slide == 0x1002e6380)
+            return g_slider_in_map ? 0x51de : ints[0];
+        return (uintptr_t)&g_slider_at;
+    }
+    if (fn - rc_slide == 0x100521ab0 && nint == 2 && ndbl == 1 && ints[1] == 1 &&
+        (ints[0] == (uintptr_t)g_slider || ints[0] == (uintptr_t)g_slider_watched)) {
+        memcpy(&g_slider_value, &dbls[0], sizeof g_slider_value);  // (its number, and its value)
+        memcpy((unsigned char *)(uintptr_t)ints[0] + 0xb8, &dbls[0], sizeof g_slider_value);
+    }
+    if (fn - rc_slide == 0x100521ca0 && nint == 1 && (ints[0] == (uintptr_t)g_slider || ints[0] == (uintptr_t)g_slider_watched))
+        g_slider_shows++, g_slider_handle = *(float *)((unsigned char *)(uintptr_t)ints[0] + 0xb8);
+    if (fn - rc_slide == 0x1001c1bd0 && nint == 2 && ndbl == 1 && ints[0] == 0 &&
+        !strcmp((const char *)(uintptr_t)ints[1], "MusicVolume")) {  // (the profile's option set)
+        memcpy(&g_music, &dbls[0], sizeof g_music);
+        g_music_sets++;
+    }
+    if (fn - rc_slide == 0x1001c1540 && nint == 3 && ints[0] == 0 && !strcmp((const char *)(uintptr_t)ints[1], "MusicVolume")) {
+        *(float *)(uintptr_t)ints[2] = g_music;
+        g_music_asks++;
+        return 0xbeef01;  // (true: only al counts)
+    }
     if (fn - rc_slide == 0x100ba1190 && nint == 3 && g_key_count < 20) {
         g_keys[3 * g_key_count] = (int)ints[0], g_keys[3 * g_key_count + 1] = (int)ints[1];
         g_keys[3 * g_key_count + 2] = (int)ints[2];
@@ -196,7 +238,7 @@ int main(int argc, char **argv) {
 
     check(hook("rr_speed_ratio") >= 0 && hook("game_frame") >= 0, "it hooks Riff Repeater's speed and the frames");
     send_command("status", reply, sizeof reply);
-    check(!strcmp(reply, "riffloop hook=1 riff=0 loop=- ctl=0 phrases=- speed=-1 accel=-1 passes=-1 screen=- keys=0"), reply);
+    check(!strcmp(reply, "riffloop hook=1 riff=0 loop=- ctl=0 phrases=- speed=-1 accel=-1 passes=-1 screen=- keys=0 music=-"), reply);
     speed(0x1002b0000, ctl);  // (from elsewhere: not it)
     send_command("loop 42.5 75.5", reply, sizeof reply);
     frame();
@@ -211,9 +253,22 @@ int main(int argc, char **argv) {
     frame();
     check(g_picks == 2, "picked once, as it's made");
     send_command("status", reply, sizeof reply);
-    check(!strcmp(reply, "riffloop hook=1 riff=1 loop=42.500,75.500 ctl=1 t=50.000 from=riff phrases=5-9 speed=-1 accel=-1 "
-                         "passes=-1 screen=- keys=0"), reply);
+    check(!strcmp(reply, "riffloop hook=1 riff=1 loop=42.500,75.500 ctl=1 t=50.000 from=riff phrases=5-9 speed=-1 accel=0 "
+                         "passes=-1 screen=- keys=0 music=-"), reply);
 
+    // Riff Repeater's menu open: its Speed slider found by its class and name, and moved with the speed
+    static unsigned char *volatile speed_kept;
+    unsigned char *speed_slider = speed_kept = calloc(1, 0x100);
+    *(uint64_t *)speed_slider = rc_slide + 0x101803f70;
+    strcpy((char *)speed_slider + 0x28, "Speed");
+    *(uintptr_t *)(speed_slider + 0x38) = (uintptr_t)speed_slider + 0x28 + 5;
+    *(uintptr_t *)(speed_slider + 0x40) = (uintptr_t)speed_slider + 0x38;
+    *(float *)(speed_slider + 0xc8) = 1.0f, *(float *)(speed_slider + 0xcc) = 100.0f;
+    g_slider_watched = speed_slider;
+    *(uintptr_t *)(g_ui + 0x48) = (uintptr_t)g_screen, *(uintptr_t *)(g_ui + 0x40) = (uintptr_t)g_menu;
+    UI_GLOBAL = (uintptr_t)g_ui;
+    on_screen("LearnASong_RiffRepeater");
+    frame();
     send_command("speed 70", reply, sizeof reply);
     send_command("accel on", reply, sizeof reply);
     send_command("passes 2", reply, sizeof reply);
@@ -221,6 +276,25 @@ int main(int argc, char **argv) {
     frame();
     check(g_set_speed == 70.0f && g_set_accelerator == 1 && g_set_passes == 2,
           "Riff Repeater's speed, Accelerator and passes set, on the game's thread");
+    check(g_slider_value == 70.0f && g_slider_shows == 1, "its menu's Speed slider moved with it");
+    send_command("speed 150", reply, sizeof reply);
+    frame();
+    check(g_set_speed == 150.0f && g_slider_value == 150.0f && g_slider_handle == 100.0f &&
+          *(float *)(speed_slider + 0xb8) == 150.0f, "past 100%: the speed set, its number too, its handle at its end");
+    strcpy((char *)speed_slider + 0x28, "Mastr");  // (another slider of its menu)
+    send_command("speed 80", reply, sizeof reply);
+    frame();
+    check(g_set_speed == 80.0f && g_slider_value == 150.0f, "not its Speed slider: left alone");
+    g_set_speed = 55.0f;  // (the game's own slider moved it)
+    send_command("status", reply, sizeof reply);
+    frame();
+    send_command("status", reply, sizeof reply);
+    check(strstr(reply, " speed=55 ") != NULL, reply);
+    send_command("speed 70", reply, sizeof reply);
+    frame();
+    g_slider_watched = NULL, g_slider_shows = 0, g_slider_value = -1.0f;
+    UI_GLOBAL = 0;  // (no UI yet, as the tests after it have it)
+    frame();
     send_command("speed 500", reply, sizeof reply);
     check(!strncmp(reply, "riffloop error", 14), "no speed past 200%");
 
@@ -437,6 +511,75 @@ int main(int argc, char **argv) {
     send_command("focus NotASong", reply, sizeof reply);
     frame();
     check(g_list_moves == 2, "a key it hasn't: nothing");
+
+    // The game's Music volume: asked for and set on the game's thread, once Wwise has started
+    int asked = g_music_asks;
+    send_command("music 50", reply, sizeof reply);
+    frame();
+    send_command("status", reply, sizeof reply);
+    check(strstr(reply, " music=-") && g_music_sets == 0 && g_music_asks == asked, "Wwise not started: not asked, not set");
+    WWISE_READY = 1;
+    frame();
+    send_command("status", reply, sizeof reply);
+    check(strstr(reply, " music=80") != NULL, reply);  // (as the game has it)
+    asked = g_music_asks;
+    frame(), frame(), frame();
+    check(g_music_asks <= asked + 1, "asked of Wwise once an answer, not every frame");
+    send_command("music 62.5", reply, sizeof reply);
+    check(strstr(reply, " music=62.5") != NULL, reply);  // (as it will be)
+    check(g_music_sets == 0, "not set from the listener's thread");
+    frame();
+    check(g_music == 62.5f && g_music_sets == 1, "set as the game's mixer menu sets it: its profile's option");
+    g_music = 40.0f;  // (the game's own mixer menu moved it)
+    send_command("status", reply, sizeof reply);
+    frame();
+    send_command("status", reply, sizeof reply);
+    check(strstr(reply, " music=40") != NULL, reply);
+    // Its mixer menu open: found by its class, its Music slider (the second here) given the level and shown
+    static unsigned char *volatile mixer_kept;
+    static unsigned char names[2 * 0x20], slider_keys[2 * 0x20];
+    static char key[] = "Buttons.musicVolume.States";
+    strcpy((char *)names, "guitarVolume"), strcpy((char *)names + 0x20, "musicVolume");
+    for (int i = 0; i < 2; i++) {
+        unsigned char *name = names + i * 0x20, *k = slider_keys + i * 0x20;
+        *(uintptr_t *)(name + 0x10) = (uintptr_t)name + strlen((char *)name), *(uintptr_t *)(name + 0x18) = (uintptr_t)name + 0x10;
+        *(uintptr_t *)k = i ? (uintptr_t)key : (uintptr_t)"other", *(uintptr_t *)(k + 0x10) = *(uintptr_t *)k + 5;
+        *(uintptr_t *)(k + 0x18) = *(uintptr_t *)k + 32;
+    }
+    g_mixer_menu = mixer_kept = calloc(1, 0x400);
+    *(uint64_t *)g_mixer_menu = rc_slide + 0x10180c938;
+    *(uintptr_t *)(g_mixer_menu + 0x308) = (uintptr_t)names, *(uintptr_t *)(g_mixer_menu + 0x310) = (uintptr_t)names + sizeof names;
+    *(uintptr_t *)(g_mixer_menu + 0x320) = (uintptr_t)slider_keys;
+    *(uintptr_t *)(g_mixer_menu + 0x328) = (uintptr_t)slider_keys + sizeof slider_keys;
+    *(uint64_t *)g_slider = rc_slide + 0x101803f70;
+    *(float *)(g_slider + 0xc8) = 0.0f, *(float *)(g_slider + 0xcc) = 100.0f;
+    g_slider_at = (uintptr_t)g_slider;
+    send_command("music 30", reply, sizeof reply);
+    frame();
+    check(g_music == 30.0f && g_slider_shows == 0, "not on its mixer's screen: just set");
+    on_screen("MixerMenu");
+    frame();
+    send_command("music 31", reply, sizeof reply);
+    frame();
+    check(g_music == 31.0f && g_slider_value == 31.0f && g_slider_shows == 1 && g_slider_key == key,
+          "its mixer open: its Music slider given the level, and shown there");
+    *(uint64_t *)g_slider = 0xc1a55;  // (not a slider there)
+    send_command("music 32", reply, sizeof reply);
+    frame();
+    check(g_music == 32.0f && g_slider_value == 31.0f && g_slider_shows == 1, "something else under its key: left alone");
+    *(uint64_t *)g_slider = rc_slide + 0x101803f70, g_slider_in_map = 0;
+    send_command("music 33", reply, sizeof reply);
+    frame();
+    check(g_music == 33.0f && g_slider_shows == 1, "no slider of that key: just set (and none added)");
+    g_slider_in_map = 1;
+    *(uint64_t *)g_mixer_menu = 0;  // (closed: let go)
+    send_command("music 34", reply, sizeof reply);
+    frame();
+    check(g_music == 34.0f && g_slider_shows == 1, "closed: just set");
+    send_command("music 101", reply, sizeof reply);
+    check(!strncmp(reply, "riffloop error", 14), "no music volume past 100");
+    send_command("music -1", reply, sizeof reply);
+    check(!strncmp(reply, "riffloop error", 14), "or below 0");
 
     send_command("dance", reply, sizeof reply);
     check(!strncmp(reply, "riffloop error", 14), "so is what isn't a command");
