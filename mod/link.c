@@ -31,7 +31,8 @@
 //              as its menu sets it (the menu, open, moves its slider; kept with the profile)
 //   status     nothing changed
 //   time       just where the song is (asked many times a second, following it closely: nothing else done or
-//              read): "time t=13.2040 screen=LearnASong_Game", t=- without a song's playback seen (as status')
+//              read), and its arrangement playing (its .sng's name): "time t=13.2040 screen=LearnASong_Game
+//              arr=amonamarthwayofvikings_lead", t=- and arr=- without a song's playback seen (as status')
 //   songs      Learn a Song's song list (on its screen): "songs row=I of=N key=K", the highlighted song (its row,
 //              from 0, of how many, and its key: the song's, e.g. 3DooAway), "songs -" without it; songs list
 //              FROM N, its keys from row FROM: "songs of=N K1 K2..."
@@ -46,6 +47,8 @@
 //   ints list  up to 40 of them: "ints 0x...=V ..."
 //   dbls LO HI as ints LO HI, for whole numbers held as doubles (ActionScript's numbers), narrowed as above
 //   refs L H   (to find things out) where memory has pointers from L to H (hex): "refs slide=0x... 0xAT>0xTO ..."
+//   objs C     (to find things out) where the game's objects of class C are (its table's address, as the image has
+//              it, hex), and the song's playback controller: "objs ctl=0x... 0xAT ..." (MOST_REFS at most)
 //   peek A N   (to find things out) N bytes (PEEK_MOST at most) of the game's memory from address A (hex), in
 //              hex: "peek 00ff..." ("peek error": not there)
 // Each is answered, to the sender, with the state: "riffloop hook=1 riff=1 loop=12.500,20.250 ctl=1 t=13.204
@@ -69,6 +72,7 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "rearmed_loader.h"
@@ -198,13 +202,15 @@ static uintptr_t controller(void) {
 }
 
 // Outside Riff Repeater nothing hooked is handed the song's playback controller: it's looked for in the game's
-// memory instead (SCAN_EVERY seconds, while a song's screen shows without one), by its class: the tables of the
+// memory instead (as soon as a song's screen shows without one: looked at every SCAN_LOOK seconds), first where the
+// last was (the game makes the next one near it: found in milliseconds), then everywhere, by its class: the tables of the
 // three kinds there are (as the image has them; a controller let go has its base's, so one of these is one in use)
 static const uint64_t PLAYBACK_CLASSES[] = {0x101800980, 0x101808448, 0x1017fef30};
 #define CLASSES (sizeof PLAYBACK_CLASSES / sizeof PLAYBACK_CLASSES[0])
-#define SCAN_EVERY 1
+#define SCAN_LOOK 0.1  // seconds between looks at whether one's wanted
 #define SCAN_AGAIN 1  // seconds before another search, one finding none (on the same screen: at a song's start,
 // before its playback's made, one finds none; the next, a second on, finds it)
+static mach_vm_address_t g_near_from, g_near_to;  // (the memory region the last one was found in)
 #define SCAN_CHUNK ((size_t)4 << 20)
 static uintptr_t g_found;  // the one found, while it's still one (its class)
 static uint64_t g_found_class;
@@ -243,7 +249,14 @@ static int looks_like_playback(uintptr_t at) {
 // address, the copy, the page's size, and what it's given); it returns nonzero to stop. 0, or -1 if it can't
 typedef int (*page_fn)(uintptr_t at, const uint64_t *page, size_t size, void *user);
 
+static int each_page_in(mach_vm_address_t lo, mach_vm_address_t hi, page_fn fn, void *user);
+
 static int each_page(page_fn fn, void *user) {
+    return each_page_in(0, (mach_vm_address_t)-1, fn, user);
+}
+
+// The pages of the regions from lo up to hi (each_page's, for part of the memory)
+static int each_page_in(mach_vm_address_t lo, mach_vm_address_t hi, page_fn fn, void *user) {
     size_t page = vm_page_size;
     uint64_t *copy = mmap(NULL, page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     char *resident = malloc(SCAN_CHUNK / page);
@@ -252,9 +265,9 @@ static int each_page(page_fn fn, void *user) {
         free(resident);
         return copy == MAP_FAILED ? -1 : (munmap(copy, page), -1);
     }
-    mach_vm_address_t region = 0;
+    mach_vm_address_t region = lo;
     mach_vm_size_t size = 0;
-    for (; !stopped; region += size) {
+    for (; !stopped && region < hi; region += size) {
         vm_region_extended_info_data_t info;
         mach_msg_type_number_t count = VM_REGION_EXTENDED_INFO_COUNT;
         mach_port_t object;
@@ -301,8 +314,21 @@ static uintptr_t scan(uint64_t *class) {
     struct playback_search search = {.at = 0};
     for (size_t i = 0; i < CLASSES; i++)
         search.want[i] = g_slide + PLAYBACK_CLASSES[i];
-    each_page(playback_in_page, &search);
+    if (g_near_to > g_near_from)  // (where the last one was, first)
+        each_page_in(g_near_from, g_near_to, playback_in_page, &search);
+    if (!search.at)
+        each_page(playback_in_page, &search);
     *class = search.class;
+    if (search.at) {  // (its region, for the next)
+        mach_vm_address_t region = search.at;
+        mach_vm_size_t size = 0;
+        vm_region_basic_info_data_64_t info;
+        mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+        mach_port_t object;
+        if (mach_vm_region(mach_task_self(), &region, &size, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&info, &count,
+                           &object) == KERN_SUCCESS && region <= search.at)
+            g_near_from = region, g_near_to = region + size;
+    }
     return search.at;
 }
 
@@ -370,13 +396,18 @@ static uintptr_t song_list(void);
 static int is_song_list(uintptr_t at);
 static _Atomic int g_stopping;  // stopped (by the loader, to load it again): its threads end
 
+static double now_seconds(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec + t.tv_nsec / 1e9;
+}
+
 static void *look_for_playback(void *arg) {
     (void)arg;
     char failed_on[sizeof g_screen] = "";  // (the screen a search found none on, and for how long it waits)
     int wait = 0;
     while (!g_stopping) {
-        for (int tenth = 0; tenth < SCAN_EVERY * 10 && !g_stopping; tenth++)
-            usleep(100000);
+        usleep((useconds_t)(SCAN_LOOK * 1000000));
         pthread_mutex_lock(&g_lock);
         int wanted = !playback() && (ends_with(g_screen, "_Game") || ends_with(g_screen, "_Pause"));
         int on_list = !strcmp(g_screen, "LearnASong_Songs");
@@ -388,15 +419,16 @@ static void *look_for_playback(void *arg) {
         if (!wanted || (wait > 0 && wait--))
             continue;
         uint64_t class = 0;
+        double began = now_seconds();
         uintptr_t at = scan(&class);
         pthread_mutex_lock(&g_lock);
         g_found = at, g_found_class = class, g_scans++;
         if (!at)
-            memcpy(failed_on, g_screen, sizeof failed_on), wait = SCAN_AGAIN / SCAN_EVERY;
+            memcpy(failed_on, g_screen, sizeof failed_on), wait = (int)(SCAN_AGAIN / SCAN_LOOK);
         pthread_mutex_unlock(&g_lock);
         if (at)
-            fprintf(stderr, LOG_PREFIX "the song's playback found (class %llx)\n",
-                    (unsigned long long)(class - g_slide));
+            fprintf(stderr, LOG_PREFIX "the song's playback found (class %llx) in %.0f ms\n",
+                    (unsigned long long)(class - g_slide), (now_seconds() - began) * 1000);
     }
     return NULL;
 }
@@ -1138,6 +1170,41 @@ static void refs_command(const char *text, char *out, size_t size) {
                               (unsigned long long)search.to[i]);
 }
 
+// (To find things out.) Where the game's objects of a class are: whatever starts with its table's address
+struct obj_search {
+    uint64_t want;
+    uintptr_t at[MOST_REFS];
+    int count;
+};
+
+static int objs_in_page(uintptr_t at, const uint64_t *page, size_t size, void *user) {
+    struct obj_search *search = user;
+    for (size_t i = 0; i < size / 8; i++)
+        if (page[i] == search->want) {
+            search->at[search->count] = at + i * 8;
+            if (++search->count == MOST_REFS)
+                return 1;
+        }
+    return 0;
+}
+
+static void objs_command(const char *text, char *out, size_t size) {
+    static struct obj_search search;
+    unsigned long long class;
+    if (sscanf(text, "objs %llx", &class) != 1) {
+        snprintf(out, size, "objs error");
+        return;
+    }
+    search.want = g_slide + class, search.count = 0;
+    each_page(objs_in_page, &search);
+    pthread_mutex_lock(&g_lock);
+    uintptr_t ctl = playback();
+    pthread_mutex_unlock(&g_lock);
+    size_t k = (size_t)snprintf(out, size, "objs ctl=0x%lx", (unsigned long)ctl);
+    for (int i = 0; i < search.count && k < size; i++)
+        k += (size_t)snprintf(out + k, size - k, " 0x%lx", (unsigned long)search.at[i]);
+}
+
 static void ints_command(const char *text, char *out, size_t size) {
     int lo, hi, step;
     char extra;
@@ -1158,14 +1225,29 @@ static void ints_command(const char *text, char *out, size_t size) {
         snprintf(out, size, "ints error");
 }
 
-// The time command's answer: the song's time (exactly: its controller's), and the screen (paused, or playing)
+// The arrangement playing: the controller has its own copy of its description (the class's object, in it), named as
+// its .sng is (e.g. amonamarthwayofvikings_lead); "-" if it hasn't one there
+#define ARRANGEMENT 0xa8                 // the controller's copy of it,
+#define ARRANGEMENT_CLASS 0x1017f8c20    // of this class (its table, as the image has it),
+#define ARRANGEMENT_NAME 0x18            // its name, a string
+static void arrangement_name(uintptr_t ctl, char *out) {
+    uint64_t class = 0;
+    if (!ctl || !peek(ctl + ARRANGEMENT, &class, sizeof class) || class != g_slide + ARRANGEMENT_CLASS ||
+        game_string(ctl + ARRANGEMENT + ARRANGEMENT_NAME, out) || !out[0] || strchr(out, ' '))
+        strcpy(out, "-");
+}
+
+// The time command's answer: the song's time (exactly: its controller's), the screen (paused, or playing), and the
+// arrangement playing
 static void time_command(char *out, size_t size) {
+    char arr[KEY_MOST];
     pthread_mutex_lock(&g_lock);
     uintptr_t ctl = playback();
     char t[32] = "-";
     if (ctl)
         snprintf(t, sizeof t, "%.4f", *(float *)(ctl + SONG_TIME));
-    snprintf(out, size, "time t=%s screen=%s", t, g_screen[0] ? g_screen : "-");
+    arrangement_name(ctl, arr);
+    snprintf(out, size, "time t=%s screen=%s arr=%s", t, g_screen[0] ? g_screen : "-", arr);
     pthread_mutex_unlock(&g_lock);
 }
 
@@ -1196,6 +1278,8 @@ static void *listen_for_commands(void *arg) {
             ints_command(text, reply, sizeof reply);
         else if (!strncmp(text, "refs ", 5))
             refs_command(text, reply, sizeof reply);
+        else if (!strncmp(text, "objs ", 5))
+            objs_command(text, reply, sizeof reply);
         else if (command(text) < 0)
             snprintf(reply, sizeof reply, "riffloop error: not a command: %.100s", text);
         else
