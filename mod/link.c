@@ -33,6 +33,11 @@
 //   time       just where the song is (asked many times a second, following it closely: nothing else done or
 //              read), and its arrangement playing (its .sng's name): "time t=13.2040 screen=LearnASong_Game
 //              arr=amonamarthwayofvikings_lead", t=- and arr=- without a song's playback seen (as status')
+//   notes N    the player's note counts as the game has them, and their changes from the one numbered N, each with
+//              the song's time then (from the game's note statistics, read each frame): "notes run=R next=S hits=H
+//              misses=M streak=K best=B arr=NAME N:R:T:H:M ...", each change's run R; run the song's run now (a new one each time
+//              the song starts again: its counts from 0; 0, none yet), next the number to ask from next; hits and
+//              the rest -1 without statistics now (the song left)
 //   songs      Learn a Song's song list (on its screen): "songs row=I of=N key=K", the highlighted song (its row,
 //              from 0, of how many, and its key: the song's, e.g. 3DooAway), "songs -" without it; songs list
 //              FROM N, its keys from row FROM: "songs of=N K1 K2..."
@@ -391,12 +396,110 @@ static long narrow_ints(int32_t least, int32_t most) {  // (changed by least to 
     return (long)kept;
 }
 
+static double now_seconds(void);
+
+// The player's note counts: the game's note statistics, an object of NOTE_STATS' class with NOTE_STATS_MARKED at
+// NOTE_STATS_MARK while a song's played (let go, it loses its class; as RS Companion's game_profile.json has it), its
+// hits, streak, best streak, misses and miss streak int32s from NOTE_COUNTS. Found in the game's memory (as the
+// playback is) while a song's screen shows, each frame's counts read on the game's thread: each change kept with the
+// song's time then (NOTES_KEPT of them), for the notes command. Each one found is a run of the song (its counts from
+// 0): another run
+#define NOTE_STATS 0x1017f92c0
+#define NOTE_STATS_MARK 0xc
+#define NOTE_STATS_MARKED 111000
+#define NOTE_COUNTS 0x40
+enum { HITS, STREAK, BEST_STREAK = 3, MISSES, MISS_STREAK, COUNTS };
+#define NOTES_KEPT 4096
+#define NOTES_SAID 300  // changes in one answer, at most
+static uintptr_t g_stats;  // the note statistics found, while they're still them (locked)
+static mach_vm_address_t g_stats_near_from, g_stats_near_to;  // (the region they were last found in)
+static unsigned g_run;  // runs found: each a new one
+static struct note_change {
+    unsigned run;
+    float t;  // the song's time (-1: no song's playback seen)
+    int32_t hits, misses;
+} g_notes[NOTES_KEPT];
+static unsigned g_note_count;  // changes seen (the next one's number)
+static int32_t g_counts[COUNTS];  // the counts as last read (its run's), hits -1 before the first read
+
+static int stats_alive(uintptr_t at) {
+    unsigned char head[NOTE_STATS_MARK + 4];
+    uint64_t class;
+    int32_t mark;
+    if (!at || !peek(at, head, sizeof head))
+        return 0;
+    memcpy(&class, head, sizeof class), memcpy(&mark, head + NOTE_STATS_MARK, sizeof mark);
+    return class == g_slide + NOTE_STATS && mark == NOTE_STATS_MARKED;
+}
+
+struct stats_search {
+    uint64_t want;
+    uintptr_t at;  // (the last found: the newest, most likely)
+    int count;
+};
+
+static int stats_in_page(uintptr_t at, const uint64_t *page, size_t size, void *user) {
+    struct stats_search *search = user;
+    for (size_t i = 0; i + 2 < size / 8; i++)
+        if (page[i] == search->want && (int32_t)(page[i + 1] >> 32) == NOTE_STATS_MARKED)
+            search->at = at + i * 8, search->count++;
+    return 0;
+}
+
+// (On the looking thread.) The note statistics looked for: where they were last, then everywhere; 1 if found
+static int find_stats(void) {
+    struct stats_search search = {.want = g_slide + NOTE_STATS};
+    double began = now_seconds();
+    if (g_stats_near_to > g_stats_near_from)
+        each_page_in(g_stats_near_from, g_stats_near_to, stats_in_page, &search);
+    if (!search.at)
+        each_page(stats_in_page, &search);
+    if (!search.at)
+        return 0;
+    mach_vm_address_t region = search.at;
+    mach_vm_size_t size = 0;
+    vm_region_basic_info_data_64_t info;
+    mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+    mach_port_t object;
+    if (mach_vm_region(mach_task_self(), &region, &size, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&info, &count,
+                       &object) == KERN_SUCCESS && region <= search.at)
+        g_stats_near_from = region, g_stats_near_to = region + size;
+    pthread_mutex_lock(&g_lock);
+    g_stats = search.at, g_run++, g_counts[HITS] = -1;
+    unsigned run = g_run;
+    pthread_mutex_unlock(&g_lock);
+    fprintf(stderr, LOG_PREFIX "note counts found (%d there) in %.0f ms: run %u\n", search.count,
+            (now_seconds() - began) * 1000, run);
+    return 1;
+}
+
+// (On the game's thread, once a frame.) The counts read: a change kept, with the song's time (t)
+static void read_counts(float t) {
+    pthread_mutex_lock(&g_lock);
+    uintptr_t stats = g_stats;
+    pthread_mutex_unlock(&g_lock);
+    int32_t counts[COUNTS];
+    int alive = stats_alive(stats) && peek(stats + NOTE_COUNTS, counts, sizeof counts);
+    pthread_mutex_lock(&g_lock);
+    if (stats && stats == g_stats) {
+        if (!alive)
+            g_stats = 0;  // (let go: the song's left, or restarted)
+        else if (counts[HITS] != g_counts[HITS] || counts[MISSES] != g_counts[MISSES]) {
+            g_notes[g_note_count % NOTES_KEPT] = (struct note_change){g_run, t, counts[HITS], counts[MISSES]};
+            g_note_count++;
+            memcpy(g_counts, counts, sizeof counts);
+        } else
+            memcpy(g_counts, counts, sizeof counts);
+    }
+    pthread_mutex_unlock(&g_lock);
+}
+
 static int ends_with(const char *text, const char *end);
 static uintptr_t song_list(void);
 static int is_song_list(uintptr_t at);
 static _Atomic int g_stopping;  // stopped (by the loader, to load it again): its threads end
 
-static double now_seconds(void) {
+static double now_seconds(void) {  // (seconds, steadily)
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (double)t.tv_sec + t.tv_nsec / 1e9;
@@ -405,7 +508,7 @@ static double now_seconds(void) {
 static void *look_for_playback(void *arg) {
     (void)arg;
     char failed_on[sizeof g_screen] = "";  // (the screen a search found none on, and for how long it waits)
-    int wait = 0;
+    int wait = 0, stats_wait = 0;  // (and the note counts': looks before another search, one finding none)
     while (!g_stopping) {
         usleep((useconds_t)(SCAN_LOOK * 1000000));
         pthread_mutex_lock(&g_lock);
@@ -416,6 +519,11 @@ static void *look_for_playback(void *arg) {
         pthread_mutex_unlock(&g_lock);
         if (on_list)
             song_list();  // (found for the wheel, if it isn't already)
+        pthread_mutex_lock(&g_lock);
+        int counted = !g_stats && (ends_with(g_screen, "_Game") || ends_with(g_screen, "_Pause"));
+        pthread_mutex_unlock(&g_lock);
+        if (counted && stats_wait-- <= 0)
+            stats_wait = find_stats() ? 0 : (int)(SCAN_AGAIN / SCAN_LOOK);
         if (!wanted || (wait > 0 && wait--))
             continue;
         uint64_t class = 0;
@@ -991,6 +1099,11 @@ static int frame_pre(void *c, void *user) {
         g_speed_now = now > 0.0f ? now : -1.0f;
         pthread_mutex_unlock(&g_lock);
     }
+    pthread_mutex_lock(&g_lock);
+    uintptr_t played = playback();
+    float t = played ? *(float *)(played + SONG_TIME) : -1.0f;
+    pthread_mutex_unlock(&g_lock);
+    read_counts(t);
     return 0;
 }
 
@@ -1251,6 +1364,34 @@ static void time_command(char *out, size_t size) {
     pthread_mutex_unlock(&g_lock);
 }
 
+// The notes command's answer: the note counts' changes from the one numbered from (each its number, its run, the
+// song's time, and the counts then), NOTES_SAID at most, with the run they're of now (0: none found yet), the next change's number
+// (ask from it next), the counts (-1: none read) and the arrangement playing
+static void notes_command(const char *text, char *out, size_t size) {
+    unsigned from;
+    char extra, arr[KEY_MOST];
+    if (sscanf(text, "notes %u %c", &from, &extra) != 1) {
+        snprintf(out, size, "notes error");
+        return;
+    }
+    pthread_mutex_lock(&g_lock);
+    arrangement_name(playback(), arr);
+    unsigned last = g_note_count, first = last > NOTES_KEPT && from < last - NOTES_KEPT ? last - NOTES_KEPT : from;
+    if (first > last)
+        first = last;
+    if (last - first > NOTES_SAID)
+        last = first + NOTES_SAID;
+    int alive = g_stats != 0;
+    size_t k = (size_t)snprintf(out, size, "notes run=%u next=%u hits=%d misses=%d streak=%d best=%d arr=%s", g_run,
+                                last, alive ? g_counts[HITS] : -1, alive ? g_counts[MISSES] : -1,
+                                alive ? g_counts[STREAK] : -1, alive ? g_counts[BEST_STREAK] : -1, arr);
+    for (unsigned i = first; i < last && k < size; i++) {
+        struct note_change *c = &g_notes[i % NOTES_KEPT];
+        k += (size_t)snprintf(out + k, size - k, " %u:%u:%.3f:%d:%d", i, c->run, c->t, c->hits, c->misses);
+    }
+    pthread_mutex_unlock(&g_lock);
+}
+
 static void *listen_for_commands(void *arg) {
     int fd = (int)(intptr_t)arg;
     static char reply[2 * PEEK_MOST + 64];  // (this thread's)
@@ -1280,6 +1421,8 @@ static void *listen_for_commands(void *arg) {
             refs_command(text, reply, sizeof reply);
         else if (!strncmp(text, "objs ", 5))
             objs_command(text, reply, sizeof reply);
+        else if (!strncmp(text, "notes ", 6))
+            notes_command(text, reply, sizeof reply);
         else if (command(text) < 0)
             snprintf(reply, sizeof reply, "riffloop error: not a command: %.100s", text);
         else

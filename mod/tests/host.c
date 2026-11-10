@@ -240,7 +240,7 @@ int main(int argc, char **argv) {
     send_command("status", reply, sizeof reply);
     check(!strcmp(reply, "riffloop hook=1 riff=0 loop=- ctl=0 phrases=- speed=-1 accel=-1 passes=-1 screen=- keys=0 music=-"), reply);
     send_command("time", reply, sizeof reply);
-    check(!strcmp(reply, "time t=- screen=-"), reply);
+    check(!strcmp(reply, "time t=- screen=- arr=-"), reply);
     speed(0x1002b0000, ctl);  // (from elsewhere: not it)
     send_command("loop 42.5 75.5", reply, sizeof reply);
     frame();
@@ -258,7 +258,7 @@ int main(int argc, char **argv) {
     check(!strcmp(reply, "riffloop hook=1 riff=1 loop=42.500,75.500 ctl=1 t=50.000 from=riff phrases=5-9 speed=-1 accel=0 "
                          "passes=-1 screen=- keys=0 music=-"), reply);
     send_command("time", reply, sizeof reply);
-    check(!strcmp(reply, "time t=50.0000 screen=-"), reply);  // (just the time: following the song closely)
+    check(!strcmp(reply, "time t=50.0000 screen=- arr=-"), reply);  // (just the time: following the song closely)
 
     // Riff Repeater's menu open: its Speed slider found by its class and name, and moved with the speed
     static unsigned char *volatile speed_kept;
@@ -433,6 +433,49 @@ int main(int argc, char **argv) {
     *(float *)(played + 0x4dc) = 34.5f;  // (stepped through, paused)
     send_command("status", reply, sizeof reply);
     check(strstr(reply, "t=34.500 from=scan") != NULL, "its time as it goes");
+    // The player's note counts: the game's note statistics found by their class (and mark), each frame's changes
+    // kept with the song's time
+    send_command("notes 0", reply, sizeof reply);
+    check(!strcmp(reply, "notes run=0 next=0 hits=-1 misses=-1 streak=-1 best=-1 arr=-"), reply);
+    static unsigned char *volatile stats_kept;
+    unsigned char *stats = stats_kept = calloc(1, 0x100);
+    *(uint64_t *)stats = rc_slide + 0x1017f92c0;
+    *(int32_t *)(stats + 0xc) = 111000;
+    for (int i = 0; i < 50 && !strstr(reply, "run=1"); i++) {
+        usleep(100000);
+        send_command("notes 0", reply, sizeof reply);
+    }
+    frame();
+    *(float *)(played + 0x4dc) = 35.25f;
+    *(int32_t *)(stats + 0x40) = 1, *(int32_t *)(stats + 0x44) = 1, *(int32_t *)(stats + 0x4c) = 1;
+    frame();
+    frame();  // (no change: nothing kept)
+    *(float *)(played + 0x4dc) = 35.5f;
+    *(int32_t *)(stats + 0x50) = 1, *(int32_t *)(stats + 0x44) = 0;
+    frame();
+    send_command("notes 0", reply, sizeof reply);
+    check(!strcmp(reply, "notes run=1 next=3 hits=1 misses=1 streak=0 best=1 arr=- 0:1:34.500:0:0 1:1:35.250:1:0 "
+                         "2:1:35.500:1:1"), reply);
+    send_command("notes 2", reply, sizeof reply);
+    check(!strcmp(reply, "notes run=1 next=3 hits=1 misses=1 streak=0 best=1 arr=- 2:1:35.500:1:1"), reply);
+    send_command("notes 9", reply, sizeof reply);
+    check(!strcmp(reply, "notes run=1 next=3 hits=1 misses=1 streak=0 best=1 arr=-"), "asked from past the last: none");
+    *(uint64_t *)stats = 0;  // (let go: the song left)
+    frame();
+    send_command("notes 3", reply, sizeof reply);
+    check(!strncmp(reply, "notes run=1 next=3 hits=-1 misses=-1", 36), reply);
+    *(uint64_t *)stats = rc_slide + 0x1017f92c0;  // (the song again: a new run, its counts from 0)
+    memset(stats + 0x40, 0, 0x18);
+    for (int i = 0; i < 50 && !strstr(reply, "run=2"); i++) {
+        usleep(100000);
+        send_command("notes 3", reply, sizeof reply);
+    }
+    frame();
+    send_command("notes 3", reply, sizeof reply);
+    check(!strcmp(reply, "notes run=2 next=4 hits=0 misses=0 streak=0 best=0 arr=- 3:2:35.500:0:0"), reply);
+    send_command("notes", reply, sizeof reply);
+    check(!strncmp(reply, "riffloop error", 14), "notes without where from: an error");
+
     *(uint64_t *)played = 0x1234;  // let go
     send_command("status", reply, sizeof reply);
     check(strstr(reply, "ctl=0") != NULL, "let go: not read");
