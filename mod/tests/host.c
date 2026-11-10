@@ -239,6 +239,8 @@ int main(int argc, char **argv) {
     check(hook("rr_speed_ratio") >= 0 && hook("game_frame") >= 0, "it hooks Riff Repeater's speed and the frames");
     send_command("status", reply, sizeof reply);
     check(!strcmp(reply, "riffloop hook=1 riff=0 loop=- ctl=0 phrases=- speed=-1 accel=-1 passes=-1 screen=- keys=0 music=-"), reply);
+    send_command("time", reply, sizeof reply);
+    check(!strcmp(reply, "time t=- screen=-"), reply);
     speed(0x1002b0000, ctl);  // (from elsewhere: not it)
     send_command("loop 42.5 75.5", reply, sizeof reply);
     frame();
@@ -255,6 +257,8 @@ int main(int argc, char **argv) {
     send_command("status", reply, sizeof reply);
     check(!strcmp(reply, "riffloop hook=1 riff=1 loop=42.500,75.500 ctl=1 t=50.000 from=riff phrases=5-9 speed=-1 accel=0 "
                          "passes=-1 screen=- keys=0 music=-"), reply);
+    send_command("time", reply, sizeof reply);
+    check(!strcmp(reply, "time t=50.0000 screen=-"), reply);  // (just the time: following the song closely)
 
     // Riff Repeater's menu open: its Speed slider found by its class and name, and moved with the speed
     static unsigned char *volatile speed_kept;

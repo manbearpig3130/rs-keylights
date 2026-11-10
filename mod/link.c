@@ -30,6 +30,8 @@
 //   music V    the game's Music volume (its mixer's: the song), V from 0 to 100, at once: the mixer's own setting,
 //              as its menu sets it (the menu, open, moves its slider; kept with the profile)
 //   status     nothing changed
+//   time       just where the song is (asked many times a second, following it closely: nothing else done or
+//              read): "time t=13.2040 screen=LearnASong_Game", t=- without a song's playback seen (as status')
 //   songs      Learn a Song's song list (on its screen): "songs row=I of=N key=K", the highlighted song (its row,
 //              from 0, of how many, and its key: the song's, e.g. 3DooAway), "songs -" without it; songs list
 //              FROM N, its keys from row FROM: "songs of=N K1 K2..."
@@ -201,7 +203,8 @@ static uintptr_t controller(void) {
 static const uint64_t PLAYBACK_CLASSES[] = {0x101800980, 0x101808448, 0x1017fef30};
 #define CLASSES (sizeof PLAYBACK_CLASSES / sizeof PLAYBACK_CLASSES[0])
 #define SCAN_EVERY 1
-#define SCAN_AGAIN 5  // seconds before another search, one finding none (on the same screen)
+#define SCAN_AGAIN 1  // seconds before another search, one finding none (on the same screen: at a song's start,
+// before its playback's made, one finds none; the next, a second on, finds it)
 #define SCAN_CHUNK ((size_t)4 << 20)
 static uintptr_t g_found;  // the one found, while it's still one (its class)
 static uint64_t g_found_class;
@@ -1155,6 +1158,17 @@ static void ints_command(const char *text, char *out, size_t size) {
         snprintf(out, size, "ints error");
 }
 
+// The time command's answer: the song's time (exactly: its controller's), and the screen (paused, or playing)
+static void time_command(char *out, size_t size) {
+    pthread_mutex_lock(&g_lock);
+    uintptr_t ctl = playback();
+    char t[32] = "-";
+    if (ctl)
+        snprintf(t, sizeof t, "%.4f", *(float *)(ctl + SONG_TIME));
+    snprintf(out, size, "time t=%s screen=%s", t, g_screen[0] ? g_screen : "-");
+    pthread_mutex_unlock(&g_lock);
+}
+
 static void *listen_for_commands(void *arg) {
     int fd = (int)(intptr_t)arg;
     static char reply[2 * PEEK_MOST + 64];  // (this thread's)
@@ -1168,7 +1182,9 @@ static void *listen_for_commands(void *arg) {
         if (n < 0)
             continue;
         text[n] = 0;
-        if (!strcmp(text, "probe"))
+        if (!strcmp(text, "time"))
+            time_command(reply, sizeof reply);
+        else if (!strcmp(text, "probe"))
             probe(reply, sizeof reply);
         else if (!strcmp(text, "ui"))
             ui_objects(reply, sizeof reply);
