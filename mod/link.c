@@ -1023,15 +1023,19 @@ static int frame_pre(void *c, void *user) {
     (void)c, (void)user;
     char screen[sizeof g_screen];
     screen_name(screen, sizeof screen);
+    // The game's own functions are called only once it shows a screen: as it starts, its settings and the rest exist
+    // before they're made (Riff Repeater's speed asked for then crashes it; a page asking riffloop's status, which
+    // reads it, as the game starts did)
+    int ready = screen[0] != 0 && g_call_guest;
     pthread_mutex_lock(&g_lock);
     memcpy(g_screen, screen, sizeof g_screen);
-    int to_pause = g_to_pause && g_call_guest, to_resume = g_to_resume && g_call_guest, key = -1;
+    int to_pause = g_to_pause && ready, to_resume = g_to_resume && ready, key = -1;
     g_to_pause = g_to_resume = 0;
-    float music_to = g_music_to;
-    int music_asked = g_music_asked || music_to >= 0.0f;
+    float music_to = ready ? g_music_to : -1.0f;  // (kept for once it's ready)
+    int music_asked = ready && (g_music_asked || music_to >= 0.0f);
     if (to_resume && ends_with(screen, "_Pause") && key_waiting(ESCAPE) == 0)
         fprintf(stderr, LOG_PREFIX "resumed (Escape on %s)\n", screen);
-    if (g_key_down < 0 && g_keys_waiting && g_call_guest) {  // (one at a time: pressed a frame, then let go)
+    if (g_key_down < 0 && g_keys_waiting && ready) {  // (one at a time: pressed a frame, then let go)
         key = g_keys[0];
         memmove(g_keys, g_keys + 1, sizeof g_keys[0] * (size_t)--g_keys_waiting);
     }
@@ -1057,7 +1061,7 @@ static int frame_pre(void *c, void *user) {
         if (g_music_to == music_to)  // (not set again meanwhile)
             g_music_to = -1.0f;
     }
-    int to_focus = g_to_focus && g_call_guest && !strcmp(screen, SONG_LIST_SCREEN);
+    int to_focus = g_to_focus && ready && !strcmp(screen, SONG_LIST_SCREEN);
     char focus_to[KEY_MOST];
     memcpy(focus_to, g_focus_to, sizeof focus_to);
     g_to_focus = 0;
@@ -1075,17 +1079,18 @@ static int frame_pre(void *c, void *user) {
         put_back();
         make(song);
     }
-    int pick = g_to_pick && g_call_guest, first_phrase = g_first, last_phrase = g_last;
+    int pick = g_to_pick && ready, first_phrase = g_first, last_phrase = g_last;
     int player = ctl ? *(int32_t *)(ctl + PLAYER) : 0;
-    int set = g_to_set && g_call_guest, accelerator = g_accelerator, passes = g_passes;
+    int set = g_to_set && ready, accelerator = g_accelerator, passes = g_passes;
     float speed = g_speed;
-    g_to_pick = 0, g_to_set = 0;
+    if (ready)  // (asked for before it's ready: done once it is)
+        g_to_pick = 0, g_to_set = 0;
     pthread_mutex_unlock(&g_lock);
     if (pick)
         pick_phrases(player, first_phrase, last_phrase);
     if (set)
         set_riff(player, speed, accelerator, passes);
-    if ((music_asked || set) && g_call_guest && game_settings()) {  // (its speed, whoever set it: its own slider too)
+    if ((music_asked || set) && ready && game_settings()) {  // (its speed, whoever set it: its own slider too)
         uint64_t xmm0 = 0, args[2] = {game_settings(), (uint64_t)player};
         float now = 0.0f;
         g_call_guest(g_slide + RIFF_SPEED, args, 2, NULL, 0, &xmm0);

@@ -52,7 +52,10 @@ static unsigned char *g_slider_watched;  // (another slider: Riff Repeater's Spe
 static float g_music = 80.0f;  // the mixer's Music volume, the profile's option; how often it was set, and asked
 static int g_music_sets, g_music_asks;  // for
 
+static int g_guest_calls;  // (the game's functions called, any)
+
 uint64_t rc_call_guest(uint64_t fn, const uint64_t *ints, int nint, const uint64_t *dbls, int ndbl, uint64_t *xmm0) {
+    g_guest_calls++;
     int which = fn - rc_slide == 0x1002b93d0 ? 0 : fn - rc_slide == 0x1002b94d0 ? 1 : -1;
     if (which >= 0 && nint == 3) {
         memcpy(g_picked[which], ints, sizeof g_picked[which]);
@@ -241,6 +244,16 @@ int main(int argc, char **argv) {
     check(!strcmp(reply, "riffloop hook=1 riff=0 loop=- ctl=0 phrases=- speed=-1 accel=-1 passes=-1 screen=- keys=0 music=-"), reply);
     send_command("time", reply, sizeof reply);
     check(!strcmp(reply, "time t=- screen=- arr=-"), reply);
+    send_command("status", reply, sizeof reply);  // (asked for: its speed and music read on the next frame)
+    send_command("speed 70", reply, sizeof reply);
+    frame();
+    frame();
+    check(g_guest_calls == 0, "no screen yet (the game starting): none of its functions called (it crashed so)");
+    *(uintptr_t *)(g_ui + 0x48) = (uintptr_t)g_screen, *(uintptr_t *)(g_ui + 0x40) = (uintptr_t)g_menu;
+    UI_GLOBAL = (uintptr_t)g_ui;
+    on_screen("LearnASong_Game");  // (a song's screen: the game's functions called from now on)
+    frame();
+    check(g_set_speed == 70.0f, "asked for before then: done once it shows one");
     speed(0x1002b0000, ctl);  // (from elsewhere: not it)
     send_command("loop 42.5 75.5", reply, sizeof reply);
     frame();
@@ -255,10 +268,10 @@ int main(int argc, char **argv) {
     frame();
     check(g_picks == 2, "picked once, as it's made");
     send_command("status", reply, sizeof reply);
-    check(!strcmp(reply, "riffloop hook=1 riff=1 loop=42.500,75.500 ctl=1 t=50.000 from=riff phrases=5-9 speed=-1 accel=0 "
-                         "passes=-1 screen=- keys=0 music=-"), reply);
+    check(!strcmp(reply, "riffloop hook=1 riff=1 loop=42.500,75.500 ctl=1 t=50.000 from=riff phrases=5-9 speed=70 accel=0 "
+                         "passes=-1 screen=LearnASong_Game keys=0 music=-"), reply);
     send_command("time", reply, sizeof reply);
-    check(!strcmp(reply, "time t=50.0000 screen=- arr=-"), reply);  // (just the time: following the song closely)
+    check(!strcmp(reply, "time t=50.0000 screen=LearnASong_Game arr=-"), reply);  // (just the time: following it closely)
 
     // Riff Repeater's menu open: its Speed slider found by its class and name, and moved with the speed
     static unsigned char *volatile speed_kept;
