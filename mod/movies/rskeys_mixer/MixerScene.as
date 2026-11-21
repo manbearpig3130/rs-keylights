@@ -1,7 +1,9 @@
 // RS-Keylights' mixer, laid out as the Launchkey's mixer page: eight columns (the song's parts 1 to 5, the game's
 // Music, the Launchkey keys, all of them), each with its name, a fader and its percent, and two pads below it: on top
 // its mute (the part's colour playing, red muted; all's: the sound on or off), below its lit keys (on or off; the drum
-// part's: the beat lights). Its rows come from riffloop (the screen's data: Buttons, a row each,
+// part's: the beat lights), square as the Launchkey's pads. The faders are the game's own sliders (its track, fill and
+// handle, the shared library's images), turned upright, the fill in the part's colour. Its rows come from riffloop
+// (the screen's data: Buttons, a row each,
 // by SortOrder); what's done here goes back one change at a time through RskTake (the frame's), which riffloop asks
 // each frame: "ID=PERCENT", "ID=mute", "ID=lights".
 //
@@ -23,10 +25,12 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
    static var STEP = 140;
    static var TOP = 150;
    static var HEIGHT = 300;
-   static var PAD_W = 104;
-   static var PAD_H = 40;
-   static var PAD_TOP = 515;
-   static var PAD_GAP = 52;
+   static var PAD = 60;
+   static var PAD_TOP = 498;
+   static var PAD_GAP = 72;
+   static var RADIUS = 8;
+   static var TRACK_W = 24;
+   static var CAP_SCALE = 200;
    static var STEP_KEY = 5;
    static var HOLD_MS = 600;
    static var MUTED_CLR = 16719904;
@@ -117,7 +121,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
    function InitTextFields()
    {
       this.CreateTextField("titleTF",this.getNextHighestDepth(),{_x:LEFT,_y:44,text:"RS-KEYLIGHTS MIXER",format:{font:rs.common.Prefs.$HEADLINE_FONT,size:30,color:rs.common.Prefs.WHITE_CLR}});
-      this.mHelp = this.CreateTextField("helpTF",this.getNextHighestDepth(),{_x:LEFT,_y:628,text:"LEFT/RIGHT: COLUMN    UP/DOWN: LEVEL    RETURN: TOP PAD    SPACE: BOTTOM PAD    MOUSE: DRAG, CLICK",format:{font:rs.common.Prefs.$BODY_FONT,size:16,color:rs.common.Prefs.GREY_CLR_HILITE}});
+      this.mHelp = this.CreateTextField("helpTF",this.getNextHighestDepth(),{_x:LEFT,_y:648,text:"LEFT/RIGHT: COLUMN    UP/DOWN: LEVEL    RETURN: TOP PAD    SPACE: BOTTOM PAD    MOUSE: DRAG, CLICK",format:{font:rs.common.Prefs.$BODY_FONT,size:16,color:rs.common.Prefs.GREY_CLR_HILITE}});
    }
    // The rows into columns, by their SortOrder (first: everything; later: what riffloop says now, but not a column's
    // value or mute changed here a moment ago, which riffloop's rows are still behind)
@@ -214,7 +218,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       mc.lineTo(x,y);
       mc.endFill();
    }
-   function Text(mc, name, x, y, w, text, size, colour)
+   function Text(mc, name, x, y, w, text, size, colour, font)
    {
       var tf = mc[name];
       if(tf == undefined)
@@ -224,7 +228,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
          tf.selectable = false;
       }
       var f = new TextFormat();
-      f.font = rs.common.Prefs.$BODY_FONT;
+      f.font = font == undefined ? rs.common.Prefs.$BODY_FONT : font;
       f.size = size;
       f.color = colour;
       f.align = "center";
@@ -239,6 +243,64 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
          this.DrawColumn(i);
       }
    }
+   function Round(mc, x, y, w, h, r, colour, alpha)
+   {
+      mc.beginFill(colour,alpha);
+      mc.moveTo(x + r,y);
+      mc.lineTo(x + w - r,y);
+      mc.curveTo(x + w,y,x + w,y + r);
+      mc.lineTo(x + w,y + h - r);
+      mc.curveTo(x + w,y + h,x + w - r,y + h);
+      mc.lineTo(x + r,y + h);
+      mc.curveTo(x,y + h,x,y + h - r);
+      mc.lineTo(x,y + r);
+      mc.curveTo(x,y,x + r,y);
+      mc.endFill();
+   }
+   // Dark text on a light pad, white on a dark one
+   function Ink(colour)
+   {
+      var r = colour >> 16 & 255;
+      var g = colour >> 8 & 255;
+      var b = colour & 255;
+      return (r * 299 + g * 587 + b * 114) / 1000 > 150 ? 1710618 : 16777215;
+   }
+   // A pad, square as the Launchkey's: lit in its colour, or dark; its word on it
+   function Pad(mc, name, x, y, lit, colour, word)
+   {
+      var fill = lit ? colour : OFF_CLR;
+      mc.lineStyle(2,16777215,lit ? 35 : 15);
+      this.Round(mc,x,y,PAD,PAD,RADIUS,fill,lit ? 100 : 90);
+      mc.lineStyle(undefined);
+      this.Text(mc,name,x - 10,y + PAD / 2 - 11,PAD + 20,word,14,lit ? this.Ink(fill) : rs.common.Prefs.GREY_CLR_HILITE);
+   }
+   // The game's slider, upright (its images in a clip turned a quarter: along it, upwards): made once a column
+   function Fader(i)
+   {
+      var f = this["fader" + i];
+      if(f != undefined)
+      {
+         return f;
+      }
+      f = this.createEmptyMovieClip("fader" + i,this.getNextHighestDepth());
+      f._rotation = -90;
+      f._x = LEFT + i * STEP + STEP / 2 - TRACK_W / 2;
+      f._y = TOP + HEIGHT;
+      var track = f.createEmptyMovieClip("track",1);
+      track.attachBitmap(flash.display.BitmapData.loadBitmap("SliderTrack.png"),1);
+      track._width = HEIGHT;
+      var fill = f.attachMovie("slidertrack_on_mc","fill",2);
+      if(fill != undefined)
+      {
+         fill.originalWidth = fill._width;
+      }
+      var cap = f.createEmptyMovieClip("cap",3);
+      cap.attachBitmap(flash.display.BitmapData.loadBitmap("SliderHandle.png"),1);
+      cap._yscale = CAP_SCALE;
+      cap._y = TRACK_W / 2 - TRACK_W * CAP_SCALE / 200;
+      f.ok = track._width > 0 && cap._width > 0;
+      return f;
+   }
    function DrawColumn(i)
    {
       var c = this.mCols[i];
@@ -250,57 +312,74 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       mc.clear();
       var x = LEFT + i * STEP;
       var cx = x + STEP / 2;
+      var f = this["fader" + i];
       if(c == undefined)
       {
-         this.Text(mc,"labelTF",x,100,STEP,"",20,rs.common.Prefs.GREY_CLR);
+         this.Text(mc,"labelTF",x,100,STEP,"",22,rs.common.Prefs.GREY_CLR,rs.common.Prefs.$HEADLINE_FONT);
          this.Text(mc,"valueTF",x,TOP + HEIGHT + 10,STEP,"",20,rs.common.Prefs.GREY_CLR);
-         this.Text(mc,"topTF",x,PAD_TOP + 8,STEP,"",16,rs.common.Prefs.GREY_CLR);
-         this.Text(mc,"bottomTF",x,PAD_TOP + PAD_GAP + 8,STEP,"",16,rs.common.Prefs.GREY_CLR);
+         this.Text(mc,"topTF",x,PAD_TOP,STEP,"",14,rs.common.Prefs.GREY_CLR);
+         this.Text(mc,"bottomTF",x,PAD_TOP + PAD_GAP,STEP,"",14,rs.common.Prefs.GREY_CLR);
+         if(f != undefined)
+         {
+            f._visible = false;
+         }
          return undefined;
       }
       var colour = this.KindColour(c.kind);
       if(i == this.mFocus)
       {
          mc.lineStyle(3,FOCUS_CLR,100);
-         mc.moveTo(x + 6,90);
-         mc.lineTo(x + STEP - 6,90);
-         mc.lineTo(x + STEP - 6,PAD_TOP + PAD_GAP + PAD_H + 10);
-         mc.lineTo(x + 6,PAD_TOP + PAD_GAP + PAD_H + 10);
-         mc.lineTo(x + 6,90);
+         this.Round(mc,x + 8,88,STEP - 16,PAD_TOP + PAD_GAP + PAD + 14 - 88,12,0,0);
          mc.lineStyle(undefined);
       }
-      this.Rect(mc,cx - 5,TOP,10,HEIGHT,TRACK_CLR,100);
       var level = Math.max(0,Math.min(100,c.value));
-      var y = TOP + HEIGHT * (1 - level / 100);
-      this.Rect(mc,cx - 5,y,10,TOP + HEIGHT - y,colour,c.muted ? 30 : 90);
-      this.Rect(mc,cx - 30,y - 8,60,16,c.muted ? rs.common.Prefs.GREY_CLR : 16777215,100);
-      this.Text(mc,"labelTF",x,100,STEP,c.label,20,c.muted ? rs.common.Prefs.GREY_CLR : colour);
+      f = this.Fader(i);
+      f._visible = true;
+      if(f.ok)
+      {
+         var along = HEIGHT * level / 100;
+         if(f.fill != undefined)
+         {
+            f.fill._xscale = along / f.fill.originalWidth * 100;
+            var tint = new flash.geom.ColorTransform();
+            tint.rgb = c.muted ? rs.common.Prefs.GREY_CLR : colour;
+            f.fill.transform.colorTransform = tint;
+         }
+         else
+         {
+            this.Rect(mc,cx - 6,TOP + HEIGHT - along,12,along,c.muted ? rs.common.Prefs.GREY_CLR : colour,90);
+         }
+         f.cap._x = along - f.cap._width / 2;
+      }
+      else
+      {
+         this.Rect(mc,cx - 5,TOP,10,HEIGHT,TRACK_CLR,100);
+         var y = TOP + HEIGHT * (1 - level / 100);
+         this.Rect(mc,cx - 5,y,10,TOP + HEIGHT - y,colour,c.muted ? 30 : 90);
+         this.Rect(mc,cx - 30,y - 8,60,16,16777215,100);
+      }
+      this.Text(mc,"labelTF",x,100,STEP,c.label,22,c.muted ? rs.common.Prefs.GREY_CLR : colour,rs.common.Prefs.$HEADLINE_FONT);
       this.Text(mc,"valueTF",x,TOP + HEIGHT + 10,STEP,Math.round(level) + "%",20,rs.common.Prefs.WHITE_CLR);
-      var px = cx - PAD_W / 2;
+      var px = cx - PAD / 2;
       if(c.kind == "music")
       {
-         this.Text(mc,"topTF",x,PAD_TOP + 8,STEP,"",16,rs.common.Prefs.GREY_CLR);
+         this.Text(mc,"topTF",x,PAD_TOP,STEP,"",14,rs.common.Prefs.GREY_CLR);
       }
       else if(c.kind == "all")
       {
-         this.Rect(mc,px,PAD_TOP,PAD_W,PAD_H,c.muted ? MUTED_CLR : ON_CLR,100);
-         this.Text(mc,"topTF",x,PAD_TOP + 8,STEP,c.muted ? "SOUND OFF" : "SOUND ON",16,rs.common.Prefs.WHITE_CLR);
+         this.Pad(mc,"topTF",px,PAD_TOP,true,c.muted ? MUTED_CLR : ON_CLR,c.muted ? "MUTED" : "SOUND");
       }
       else
       {
-         this.Rect(mc,px,PAD_TOP,PAD_W,PAD_H,c.muted ? MUTED_CLR : colour,100);
-         this.Text(mc,"topTF",x,PAD_TOP + 8,STEP,c.muted ? "MUTED" : "ON",16,c.muted || c.kind == "drums" ? 0 : 16777215);
+         this.Pad(mc,"topTF",px,PAD_TOP,true,c.muted ? MUTED_CLR : colour,c.muted ? "MUTED" : "ON");
       }
       if(c.lights < 0)
       {
-         this.Text(mc,"bottomTF",x,PAD_TOP + PAD_GAP + 8,STEP,"",16,rs.common.Prefs.GREY_CLR);
+         this.Text(mc,"bottomTF",x,PAD_TOP + PAD_GAP,STEP,"",14,rs.common.Prefs.GREY_CLR);
       }
       else
       {
-         var lit = c.lights > 0;
-         this.Rect(mc,px,PAD_TOP + PAD_GAP,PAD_W,PAD_H,lit ? colour : OFF_CLR,100);
-         var said = c.kind == "drums" ? (lit ? "BEAT ON" : "BEAT OFF") : (lit ? "LIGHTS ON" : "LIGHTS OFF");
-         this.Text(mc,"bottomTF",x,PAD_TOP + PAD_GAP + 8,STEP,said,16,lit && c.kind == "drums" ? 0 : 16777215);
+         this.Pad(mc,"bottomTF",px,PAD_TOP + PAD_GAP,c.lights > 0,colour,c.kind == "drums" ? "BEAT" : "LIGHTS");
       }
    }
    // A change for riffloop (a value: the column's last only)
@@ -455,16 +534,16 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       }
       this.Focus(i);
       var cx = LEFT + i * STEP + STEP / 2;
-      if(my >= TOP - 20 && my <= TOP + HEIGHT + 20 && Math.abs(mx - cx) <= 40)
+      if(my >= TOP - 24 && my <= TOP + HEIGHT + 24 && Math.abs(mx - cx) <= 32)
       {
          this.mDrag = i;
          this.SetValue(i,100 * (TOP + HEIGHT - my) / HEIGHT);
       }
-      else if(Math.abs(mx - cx) <= PAD_W / 2 && my >= PAD_TOP && my <= PAD_TOP + PAD_H)
+      else if(Math.abs(mx - cx) <= PAD / 2 && my >= PAD_TOP && my <= PAD_TOP + PAD)
       {
          this.TopPad(i);
       }
-      else if(Math.abs(mx - cx) <= PAD_W / 2 && my >= PAD_TOP + PAD_GAP && my <= PAD_TOP + PAD_GAP + PAD_H)
+      else if(Math.abs(mx - cx) <= PAD / 2 && my >= PAD_TOP + PAD_GAP && my <= PAD_TOP + PAD_GAP + PAD)
       {
          this.BottomPad(i);
       }
