@@ -430,6 +430,9 @@ int main(int argc, char **argv) {
     // RS-Keylights' TONE MIXER: its rows taken (an error for what isn't one), nothing moved in the game yet
     send_command("kmix a0,63.5,1,Lead;keys,80,0,Launchkey keys", reply, sizeof reply);
     check(!strncmp(reply, "riffloop hook=", 14), reply);
+    send_command("kmix a0,63.5,0,Lead,2,lead;drums,90,0,Drums,1,drums;music,80,0,Music,-1,music;all,63.5,1,All,-1,all",
+                 reply, sizeof reply);
+    check(!strncmp(reply, "riffloop hook=", 14), "kmix with lit keys and kinds (the new mixer's): taken");
     send_command("kmix a0,63.5,Lead", reply, sizeof reply);
     check(!strncmp(reply, "riffloop hook=", 14), "kmix without its mute (an rs-keylights from before them): taken");
     send_command("kmix a0", reply, sizeof reply);

@@ -77,6 +77,7 @@
 // typed; and music the game's Music volume as it is (0 to 100, whoever set it; "-": not known yet, the answer
 // after has it). What it does goes to the game's log (logs/last-run.log).
 #include <arpa/inet.h>
+#include <ctype.h>
 #include <math.h>
 #include <dlfcn.h>
 #include <mach/mach.h>
@@ -138,6 +139,8 @@
 #define RIFF_EVENT 0x87  // the game's Riff Repeater key (its RiffRepeaterOptions, 135): its settings over the song, paused
 #define RIFF_WAIT 30     // frames a riff command waits for the range to be made (the song not known yet: it opens anyway)
 #define INPUT_SINK 0x100ba1190  // (code: KEY_DOWN or KEY_UP, the macOS key code, its character): a key, as typed
+#define FRONTEND_OPEN_FILE 0x1003c7810  // (DataStream **out, const char *path) -> out: a game file, through its VFS
+#define MOVIE_DIR "rs-keylights"  // in the game folder: our menus' movies, opened for gfxassets/views/<name>.gfx
 #define KEY_DOWN 1
 #define KEY_UP 2
 #define MAC_KEY_LEFT 123  // (macOS key codes: the arrows, Return and the keypad's Enter)
@@ -167,7 +170,7 @@ enum { ESCAPE = 5 };
 typedef struct {
     uint64_t r[16];
 } guest_regs;
-enum { RBX = 3, RSP = 4, RSI = 6, RDI = 7 };
+enum { RDX = 2, RBX = 3, RSP = 4, RSI = 6, RDI = 7 };
 typedef int (*pre_fn)(void *c, void *user);
 typedef void (*post_fn)(void *c, void *user);
 typedef int (*hook_add_name_fn)(const char *name, pre_fn pre, post_fn post, void *user);
@@ -758,6 +761,9 @@ static void open_riff_repeater(void) {
 #define MENU_ALIAS "rskeylights"
 #define MENU_ROW "rsKeylights"    // its row in the pause menu
 #define MIXER_STAGE "RSKeylights_Mixer"  // its TONE MIXER: rs-keylights' volumes (below)
+#define MIXER2_STAGE "RSKeylights_Mixer2"  // the new mixer, on our own movie (OUR_MOVIES): the Launchkey's mixer page
+#define MIXER2_ALIAS "rskeys_mixer2"
+#define MIXER_MOVIE "LAS_SongOptionsPhraseSelect"  // our mixer movie, as a menu names it (OUR_MOVIES: a game movie's name)
 #define MIXER_ALIAS "rskeys_mixer"
 #define TONES_STAGE "RSKeylights_Tones"  // its TONES: each part's tone, Left/Right stepping it (below)
 #define TONES_ALIAS "rskeys_tones"
@@ -895,6 +901,8 @@ static int make_menus(void) {
         uint64_t rows = jfind(entries, MENU_STAGE ".View.Definition.Buttons");
         if (rows && !jfind(rows, "ktones"))
             jbutton(rows, "ktones", "TONES", 2, TONES_STAGE);
+        if (rows && !jfind(rows, "kmixer2"))
+            jbutton(rows, "kmixer2", "MIXER (NEW)", 4, MIXER2_STAGE);
     } else {
         // After its MIXER: the rows after it one place on, for ours (each row's SortOrder a whole number of its own,
         // the list's place for it: two of the same break the list, and the game with it)
@@ -926,6 +934,7 @@ static int make_menus(void) {
         uint64_t mixer = jbutton(rows, "kmixer", "TONE MIXER", 0, MIXER_STAGE);
         jbool(jobject(mixer, "States"), "Default", 1);  // (the row focused first)
         jbutton(rows, "ktones", "TONES", 1, TONES_STAGE);
+        jbutton(rows, "kmixer2", "MIXER (NEW)", 4, MIXER2_STAGE);
         jput_copy(menu, "Transitions", jfind(pause, "Transitions"));
         made = jfind(buttons, MENU_ROW) && jfind(entries, MENU_STAGE) && jfind(entries, MENU_STAGE ".View.Definition.Buttons.kmixer");
         fprintf(stderr, LOG_PREFIX "RS-Keylights' menus %s Learn a Song's pause menu\n", made ? "added to" : "not added to");
@@ -1207,12 +1216,36 @@ static void move_rows(uintptr_t list, int n) {
 // Input, on the game's thread: on the song list, the mouse's wheel (a step: input code 6, a = 1 up) moves its
 // highlight, as the game's own wheel doesn't
 #define INPUT_WHEEL 6
+static int g_movie_keys[16];  // (the game's thread) the new mixer's keys (Flash's codes), not given its movie yet
+static int g_movie_keys_n;
+static char g_mouse[8];  // (the game's thread) the new mixer's mouse button, down (1) or up, not told its movie yet
+static int g_mouse_n;
+static int g_pointer_x = -1, g_pointer_y = -1;  // (the game's thread) the pointer on it, in the game's pixels
+static int g_pointer_told_x = -1, g_pointer_told_y = -1;  // (and as its movie was told it last)
 
 static void menu_arrow(int step);
 
 static int wheel_pre(void *c, void *user) {
     (void)user;
     guest_regs *g = c;
+    int code = (int)g->r[RDI], key = (int)g->r[RSI];
+    if ((code == KEY_DOWN || code == KEY_UP) && g_call_guest) {  // the new mixer's keys: its movie's, not its menu's
+        static const int MAC[] = {MAC_KEY_LEFT, MAC_KEY_RIGHT, 126, 125, MAC_KEY_RETURN, MAC_KEY_ENTER, 49};
+        static const int FLASH[] = {37, 39, 38, 40, 13, 13, 32};  // (Flash's key codes: Left, Right, Up, Down, Enter,
+        for (size_t i = 0; i < sizeof MAC / sizeof MAC[0]; i++) {  // Space)
+            if (key != MAC[i])
+                continue;
+            pthread_mutex_lock(&g_lock);
+            int ours = !strcmp(g_screen, MIXER2_STAGE);
+            pthread_mutex_unlock(&g_lock);
+            if (!ours)
+                break;
+            if (code == KEY_DOWN && g_movie_keys_n < (int)(sizeof g_movie_keys / sizeof g_movie_keys[0]))
+                g_movie_keys[g_movie_keys_n++] = FLASH[i];
+            g->r[RSP] += 8;  // (the call done here: the game's menu doesn't get it)
+            return 1;
+        }
+    }
     if ((int)g->r[RDI] == KEY_DOWN && ((int)g->r[RSI] == MAC_KEY_RETURN || (int)g->r[RSI] == MAC_KEY_ENTER)) {
         g_return_down = 1;  // (the press that follows: Return's, not a click's)
         g_return_frame = g_frames;
@@ -1295,6 +1328,8 @@ typedef struct {
     char id[16], label[40];
     float value;  // percent
     int muted;
+    int lights;     // its lit keys (0 to 4; the drum part's beat lights, the keys' own: 0 or 1); -1: none to light
+    char kind[12];  // lead, rhythm, bass, drums, keys, music (the game's), all (rs-keylights' sound): its colour
 } kmix_row;
 static kmix_row g_kmix[KMIX_MOST];  // (locked) as rs-keylights sent them last
 static int g_kmix_n;
@@ -1322,9 +1357,11 @@ static void label_of(const kmix_row *row, char *out, size_t size) {
     snprintf(out, size, row->muted ? "%s (MUTED)" : "%s", row->label);
 }
 
-// "kmix ID,PERCENT,LABEL;..." (from rs-keylights): its rows, kept; 0, or -1 if it isn't one
+// "kmix ID,PERCENT,MUTED,LABEL,LIGHTS,KIND;..." (from rs-keylights; an older one's rows end after LABEL, or have no
+// MUTED): its rows, kept; 0, or -1 if it isn't one
 static int kmix_command(const char *text) {
     kmix_row rows[KMIX_MOST];
+    memset(rows, 0, sizeof rows);
     int n = 0;
     for (const char *at = text + 5; *at && n < KMIX_MOST;) {
         const char *end = strchr(at, ';');
@@ -1336,8 +1373,15 @@ static int kmix_command(const char *text) {
         row[length] = 0;
         char *value = strchr(row, ','), *muted = value ? strchr(value + 1, ',') : NULL;
         char *label = muted ? strchr(muted + 1, ',') : NULL;
+        char *lights = label ? strchr(label + 1, ',') : NULL, *kind = lights ? strchr(lights + 1, ',') : NULL;
         if (muted && !label)  // (an rs-keylights from before the mutes: ID,PERCENT,LABEL)
             label = muted, muted = NULL;
+        rows[n].lights = -1;
+        if (lights && kind) {
+            *lights++ = 0, *kind++ = 0;
+            rows[n].lights = atoi(lights);
+            snprintf(rows[n].kind, sizeof rows[n].kind, "%s", kind);
+        }
         if (!value || !label || value == row || value - row >= (long)sizeof rows[n].id)
             return -1;
         *value++ = 0, *label++ = 0;
@@ -1380,6 +1424,27 @@ static void jarray_number(uint64_t array, double value) {
 }
 
 // (The game's thread.) The TONE MIXER's entry made (again) from the rows: the screen opens on them
+// A row's column in the new mixer, as on the Launchkey's mixer page: the song's parts 1 to 5 (in their order; parts
+// counts them), the game's Music 6, the keys 7, all 8; -1: none (a sixth part)
+static int mixer_column(const kmix_row *row, int *parts) {
+    if (!strcmp(row->kind, "music"))
+        return 5;
+    if (!strcmp(row->kind, "keys"))
+        return 6;
+    if (!strcmp(row->kind, "all"))
+        return 7;
+    return *parts < 5 ? (*parts)++ : -1;
+}
+
+// A row's data for our mixer movie (MixerScene.as reads them): its value, mute, lit keys and kind
+static void mixer_row(uint64_t row, const kmix_row *k) {
+    jtext(row, "Label", k->label);
+    jnumber(row, "Value", k->value);
+    jbool(row, "Muted", k->muted);
+    jnumber(row, "Lights", k->lights);
+    jtext(row, "Kind", k->kind[0] ? k->kind : (strcmp(k->id, "keys") ? "lead" : "keys"));
+}
+
 static void make_mixer(const kmix_row *rows, int n) {
     uint64_t root = call4(GAME_ROOT_GET, 0, 0, 0, 0, 0), db = 0;
     if (!root)
@@ -1407,6 +1472,8 @@ static void make_mixer(const kmix_row *rows, int n) {
     }
     uint64_t buttons = jobject(jfind(menu, "View.Definition"), "Buttons");  // (a new one: the rows as they are now)
     for (int i = 0; i < n && buttons; i++) {
+        if (!strcmp(rows[i].kind, "music") || !strcmp(rows[i].kind, "all"))
+            continue;  // (the new mixer's own)
         char label[sizeof rows[i].label + 10];
         label_of(&rows[i], label, sizeof label);
         uint64_t row = jbutton(buttons, rows[i].id, label, i, NULL);
@@ -1425,6 +1492,31 @@ static void make_mixer(const kmix_row *rows, int n) {
             jbool(jobject(row, "States"), "Default", 1);  // (the row focused first)
         g_kmix_shown[i] = rows[i].value;
         g_kmix_shown_muted[i] = rows[i].muted;
+    }
+    uint64_t mixer = entries ? jfind(entries, MIXER2_STAGE) : 0;
+    if (!mixer && entries && menu) {  // (the new mixer: the TONE MIXER's entry, on our movie)
+        mixer = jobject(entries, MIXER2_STAGE);
+        uint64_t controller = jobject(mixer, "Controller");
+        jtext(controller, "ClassName", "MenuButtonsList");
+        jtext(controller, "Id", MIXER2_STAGE);
+        jtext(controller, "Alias", MIXER2_ALIAS);
+        jtext(controller, "BackStage", MENU_STAGE);
+        jput_copy(controller, "Childs", jfind(menu, "Controller.Childs"));
+        jput_copy(mixer, "View", jfind(menu, "View"));
+        jtext(jfind(mixer, "View"), "MovieName", MIXER_MOVIE);
+        jtext(jfind(mixer, "View.Definition"), "Title", "");  // (the TONE MIXER's: the movie has its own)
+        jtext(jfind(mixer, "View.Definition"), "SubTitle", "");
+        jput_copy(mixer, "Transitions", jfind(menu, "Transitions"));
+    }
+    uint64_t columns = mixer ? jobject(jfind(mixer, "View.Definition"), "Buttons") : 0;  // (its rows, as now)
+    for (int i = 0, parts = 0; i < n && columns; i++) {
+        int column = mixer_column(&rows[i], &parts);
+        if (column < 0)
+            continue;
+        uint64_t row = jbutton(columns, rows[i].id, rows[i].label, column, NULL);
+        mixer_row(row, &rows[i]);
+        if (column == 0)
+            jbool(jobject(row, "States"), "Default", 1);
     }
     if (!buttons)
         fprintf(stderr, LOG_PREFIX "the TONE MIXER not made: the game's menus have no MixerMenu\n");
@@ -1685,6 +1777,26 @@ static void menu_arrow(int step) {
     call4(UI_PLAY_SOUND, 1, (uintptr_t)(step < 0 ? "Nav_Up" : "Nav_Down"), 0, 0, 0);
 }
 
+// (The game's thread: MenuButtonsList's input, ours in its place.) On the new mixer, the pointer and the mouse's button
+// noted for its movie (the game keeps them from its movies: the menu's input has them, in the game's pixels; a click:
+// 0 down, 1 up), and everything the game's as before
+#define LIST_INPUT_SLOT 18
+#define INPUT_POINTER 0x22  // (action: the pointer moved; x, y)
+#define INPUT_CLICK 0x1f    // (action: the mouse's button; up: 0 down, 1 up; x, y)
+static uint64_t g_list_input;  // the game's input of MenuButtonsList, while ours is in its place (0: it isn't)
+static uint64_t list_input(uint64_t menu, uint64_t source, uint64_t action, uint64_t up, uint64_t x, uint64_t y,
+                           uint64_t s1, uint64_t s2) {
+    char alias[KEY_MOST];
+    if ((action == INPUT_POINTER || action == INPUT_CLICK) && game_string((uintptr_t)menu + LIST_ALIAS, alias) == 0 &&
+        !strcmp(alias, MIXER2_ALIAS)) {
+        g_pointer_x = (int)x, g_pointer_y = (int)y;
+        if (action == INPUT_CLICK && g_mouse_n < (int)sizeof g_mouse)
+            g_mouse[g_mouse_n++] = (int)up == 0;
+    }
+    uint64_t xmm0 = 0, args[8] = {menu, source, action, up, x, y, s1, s2};
+    return g_call_guest(g_list_input, args, 8, NULL, 0, &xmm0);
+}
+
 // (The game's thread, once.) Ours in MenuButtonsList's press slot (only our screens are of that class), while the
 // game's own is there
 static void put_list_press(void) {
@@ -1692,6 +1804,11 @@ static void put_list_press(void) {
     if (!g_list_press && *slot >= g_slide + 0x100000000 && *slot < g_slide + 0x102000000) {
         g_list_press = *slot;
         *slot = (uint64_t)(uintptr_t)list_press;
+    }
+    uint64_t *input = (uint64_t *)(uintptr_t)(g_slide + LIST_CLASS + 8 * LIST_INPUT_SLOT);
+    if (!g_list_input && *input >= g_slide + 0x100000000 && *input < g_slide + 0x102000000) {
+        g_list_input = *input;
+        *input = (uint64_t)(uintptr_t)list_input;
     }
 }
 
@@ -1701,10 +1818,129 @@ static void take_list_press(void) {
     if (g_list_press && *slot == (uint64_t)(uintptr_t)list_press)
         *slot = g_list_press;
     g_list_press = 0;
+    uint64_t *input = (uint64_t *)(uintptr_t)(g_slide + LIST_CLASS + 8 * LIST_INPUT_SLOT);
+    if (g_list_input && *input == (uint64_t)(uintptr_t)list_input)
+        *input = g_list_input;
+    g_list_input = 0;
 }
 
 // (The game's thread, each frame.) Off its screen, the TONE MIXER made again as the rows change; on it, its sliders
 // moved to values sent, the ones moved here kept for rs-keylights, and its labels shown again as a mute changes
+// --- the new mixer: our movie (movies/rskeys_mixer), the Launchkey's mixer page -----------------------------------
+// Its rows are the TONE MIXER's (kmix), in its entry's data as a column each (mixer_column, mixer_row); the movie draws
+// them, and takes the keys and the mouse (its buttons told it here: RskMouse); what's done in it riffloop asks for each
+// frame, a change at a time (RskTake: "ID=PERCENT", "ID=mute", "ID=lights"), for rs-keylights' kmixed.
+#define MENU_INVOKE_STRING 0x1003268e0  // (gstr *out, menu, gstr *function, gstr *argument): one of its movie's root
+                                        // functions called with a string, its string result in out
+#define MENU_HANDLE 0x188               // a menu's movie (its handle: 0 or less, none yet)
+#define GET_RESOLUTION 0x1008bb850      // (int *w, int *h): the game's resolution
+#define TAKEN_MOST 16                   // changes asked for in a frame, at most
+typedef struct {  // the game's string: 16 bytes in its own place (while cap is &end), else a pointer to them
+    char buf[16];
+    char *end;
+    void *cap;
+} gstr;
+static unsigned g_mixer2_shown;  // (the game's thread) the rows' generation its movie was sent last
+
+static void gstr_set(gstr *s, const char *text) {  // (15 bytes at most: in its own place, nothing to free)
+    size_t n = strlen(text) < 15 ? strlen(text) : 15;
+    memset(s, 0, sizeof *s);
+    memcpy(s->buf, text, n);
+    s->end = s->buf + n;
+    s->cap = &s->end;
+}
+
+// (The game's thread.) A root function of a menu's movie called with a string (15 bytes at most each way); its result
+// in out (KEY_MOST); 0, or -1 if there's none
+static int movie_call(uintptr_t menu, const char *function, const char *argument, char *out) {
+    gstr result, name, arg;
+    gstr_set(&result, "");
+    gstr_set(&name, function);
+    gstr_set(&arg, argument);
+    uint64_t xmm0 = 0, args[4] = {(uint64_t)(uintptr_t)&result, menu, (uint64_t)(uintptr_t)&name, (uint64_t)(uintptr_t)&arg};
+    g_call_guest(g_slide + MENU_INVOKE_STRING, args, 4, NULL, 0, &xmm0);
+    if (result.cap != (void *)&result.end) {  // (longer than its own place: the game's memory, left)
+        static int said;
+        if (!said++)
+            fprintf(stderr, LOG_PREFIX "%s gave more than 15 bytes back\n", function);
+    }
+    return game_string((uintptr_t)&result, out);
+}
+
+// (The game's thread, each frame.) On the new mixer: its rows' data as they are now (when they change, its movie told:
+// OnChange), the mouse's buttons told it, and what's been done in it taken for rs-keylights
+static void mixer2_screen(const char *screen, const kmix_row *rows, int n, unsigned gen) {
+    if (strcmp(screen, MIXER2_STAGE)) {
+        g_mouse_n = 0;
+        return;
+    }
+    uintptr_t menu = screen_of(MIXER2_ALIAS);
+    int32_t handle = 0;
+    if (!menu || !peek(menu + MENU_HANDLE, &handle, sizeof handle) || handle <= 0 ||
+        *(int32_t *)(menu + LIST_STATE) != 0x12)
+    {
+        static unsigned told;
+        if (g_frames - told >= 120) {
+            told = g_frames;
+            fprintf(stderr, LOG_PREFIX "new mixer: not idle (state 0x%x, movie %d)\n",
+                    menu ? *(int32_t *)(menu + LIST_STATE) : -1, handle);
+        }
+        g_movie_keys_n = g_mouse_n = 0;
+        return;  // (not idle: its movie loading, or busy with what it was sent)
+    }
+    if (gen != g_mixer2_shown) {
+        uint64_t data = *(uint64_t *)(menu + LIST_BUTTONS);
+        for (int i = 0; i < n && data; i++) {
+            uint64_t row = jfind(data, rows[i].id);
+            if (row)
+                mixer_row(row, &rows[i]);
+        }
+        *(int32_t *)(menu + LIST_STATE) = 0xf;
+        g_mixer2_shown = gen;
+        return;
+    }
+    char got[KEY_MOST], code[8];
+    for (int i = 0; i < g_movie_keys_n; i++) {
+        snprintf(code, sizeof code, "%d", g_movie_keys[i]);
+        movie_call(menu, "RskKey", code, got);
+    }
+    g_movie_keys_n = 0;
+    if (g_pointer_x >= 0 && (g_pointer_x != g_pointer_told_x || g_pointer_y != g_pointer_told_y || g_mouse_n)) {
+        int w = 0, h = 0;  // (the movie's 1280 x 720, scaled to the game's resolution: as its own hit test has it)
+        uint64_t xmm0 = 0, args[2] = {(uint64_t)(uintptr_t)&w, (uint64_t)(uintptr_t)&h};
+        g_call_guest(g_slide + GET_RESOLUTION, args, 2, NULL, 0, &xmm0);
+        if (w > 0 && h > 0) {
+            char at[16];
+            snprintf(at, sizeof at, "%d,%d", g_pointer_x * 1280 / w, g_pointer_y * 720 / h);
+            movie_call(menu, "RskPointer", at, got);
+            g_pointer_told_x = g_pointer_x, g_pointer_told_y = g_pointer_y;
+        }
+    }
+    for (int i = 0; i < g_mouse_n; i++)
+        movie_call(menu, "RskMouse", g_mouse[i] ? "1" : "0", got);
+    g_mouse_n = 0;
+    static unsigned told;  // (once a second: what its movie says of the pointer, beside the game's)
+    if (g_frames - told >= 60) {
+        told = g_frames;
+        int called = movie_call(menu, "RskDebug", "", got);
+        fprintf(stderr, LOG_PREFIX "new mixer: its movie's pointer %s, the game's %d,%d\n",
+                called == 0 ? got : "(no answer)", g_pointer_x, g_pointer_y);
+    }
+    char taken[sizeof g_kmixed] = "";
+    for (int i = 0; i < TAKEN_MOST && movie_call(menu, "RskTake", "", got) == 0 && got[0]; i++) {
+        size_t at = strlen(taken);
+        if (at + strlen(got) + 2 < sizeof taken)
+            snprintf(taken + at, sizeof taken - at, " %s", got);
+    }
+    if (taken[0]) {
+        pthread_mutex_lock(&g_lock);
+        size_t at = strlen(g_kmixed);
+        if (at + strlen(taken) < sizeof g_kmixed)
+            memcpy(g_kmixed + at, taken, strlen(taken) + 1);
+        pthread_mutex_unlock(&g_lock);
+    }
+}
+
 static void tone_mixer(const char *screen) {
     kmix_row rows[KMIX_MOST];
     pthread_mutex_lock(&g_lock);
@@ -1714,6 +1950,9 @@ static void tone_mixer(const char *screen) {
     pthread_mutex_unlock(&g_lock);
     if (strcmp(screen, MIXER_STAGE))
         g_mixer_frames = 0;
+    mixer2_screen(screen, rows, n, gen);
+    if (!strcmp(screen, MIXER2_STAGE))
+        return;
     if (strcmp(screen, MIXER_STAGE)) {
         if (gen != g_kmix_built) {
             make_mixer(rows, n);
@@ -1789,6 +2028,53 @@ static void tone_mixer(const char *screen) {
 
 // Once a frame, on the game's thread: the game's screen seen (paused or resumed, if asked, on the screen for it); the
 // song's table with the range as phrases of their own (made again as it moves, or another song plays), or as it was
+// Our menus' movies (Scaleform, made from the game's own with our scripts): opened from MOVIE_DIR in the game folder
+// when the game opens gfxassets/views/<name>.gfx, as RS Re-ARMed's overlay and rearmed-mods' movies are. Each under a
+// movie the game has but no menu of its uses: the game looks a movie up in its archives' files before it opens it,
+// so a name of our own never gets as far as being opened (and its menu waits for it for good)
+static const struct {
+    const char *borrowed, *ours;  // the game's movie name (a menu's MovieName), and our file's
+} OUR_MOVIES[] = {{"las_songoptionsphraseselect", "rskeys_mixer"}};
+
+// (The game's thread: FrontEnd_OpenFile's pre hook.) One of our movies asked for (the game asks for
+// "data\\gfxassets\\views\\<name>.gfx": its own folders, backslashes): ours, from the game folder, through the same
+// function (its stream given back: the original not run); when ours can't be opened, the game's own movie of that
+// name is (a movie that doesn't load leaves its menu waiting for good)
+static int open_pre(void *c, void *user) {
+    (void)user;
+    guest_regs *g = c;
+    const char *path = (const char *)(uintptr_t)g->r[RSI];
+    char seen[160];
+    size_t n = path ? strlen(path) : 0;
+    if (!g_call_guest || n < 4 || n >= sizeof seen)
+        return 0;
+    for (size_t k = 0; k <= n; k++)
+        seen[k] = path[k] == '\\' ? '/' : (char)tolower((unsigned char)path[k]);
+    static int told;
+    if (told < 12 && strstr(seen, ".gfx") && ++told)  // (the first movies opened, to see the hook works)
+        fprintf(stderr, LOG_PREFIX "a movie opened: %s\n", path);
+    for (size_t i = 0; i < sizeof OUR_MOVIES / sizeof OUR_MOVIES[0]; i++) {
+        char want[96];
+        size_t w = (size_t)snprintf(want, sizeof want, "gfxassets/views/%s.gfx", OUR_MOVIES[i].borrowed);
+        if (n < w || strcmp(seen + n - w, want) || (n > w && seen[n - w - 1] != '/'))
+            continue;
+        static char ours[sizeof OUR_MOVIES / sizeof OUR_MOVIES[0]][96];
+        snprintf(ours[i], sizeof ours[i], MOVIE_DIR "/%s.gfx", OUR_MOVIES[i].ours);
+        uint64_t xmm0 = 0, args[2] = {g->r[RDI], (uint64_t)(uintptr_t)ours[i]};
+        uint64_t out = g_call_guest(g_slide + FRONTEND_OPEN_FILE, args, 2, NULL, 0, &xmm0);
+        uint64_t stream = out ? *(uint64_t *)(uintptr_t)out : 0;
+        fprintf(stderr, LOG_PREFIX "%s asked for: %s\n", path, stream ? ours[i] : "ours can't be opened, the game's");
+        if (!stream)
+            return 0;
+        g->r[0] = out;  // (the result, and the return address popped: the call done here)
+        g->r[RSP] += 8;
+        return 1;
+    }
+    if (strstr(seen, "rskeys"))
+        fprintf(stderr, LOG_PREFIX "%s asked for: not one of ours\n", path);
+    return 0;
+}
+
 static int frame_pre(void *c, void *user) {
     (void)c, (void)user;
     g_frames++;
@@ -2275,6 +2561,8 @@ static int start(void) {
         fprintf(stderr, LOG_PREFIX "this build hasn't the rr_speed_ratio and game_frame hook points: off\n");
     else if (hook("input_sink", INPUT_SINK, wheel_pre, NULL) != 0)
         fprintf(stderr, LOG_PREFIX "no input_sink hook point: the song list's wheel as the game has it\n");
+    if (g_hooked && hook("frontend_open_file", FRONTEND_OPEN_FILE, open_pre, NULL) != 0)
+        fprintf(stderr, LOG_PREFIX "no frontend_open_file hook point: the game's movies only\n");
     const char *port_text = getenv("RS_RIFFLOOP_PORT");
     int port = port_text ? atoi(port_text) : DEFAULT_PORT;
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
