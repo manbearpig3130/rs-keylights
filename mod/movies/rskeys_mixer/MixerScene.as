@@ -9,7 +9,8 @@
 //   pad makes it, as the Launchkey's.
 // - the stem mixer: the game's song's bass and guitar (2, 3: rearmed-mods' Song Stems; kind "stem:bass",
 //   "stem:guitar"; ":wait" after, dim: not the part played, its level waiting its turn; ":off", greyed: Song Stems
-//   off), and the game's Music (8).
+//   off), the game's Music (7), and the sound on or off (8, kind "sound": its pad alone, as on every page).
+// Each column in a dark slot, as the Launchkey's pads sit (the focused one's edge lit).
 // ▲ and ▼ at the panel's top right (below the game's arrangement icon, which it draws over the menus), or Page Up/Down,
 // turn them ("page=parts", "page=stems" for riffloop: the Launchkey's mixer follows), and the Launchkey's turn them
 // too (RskPage). It opens on its screen's page (MIXER's, STEM MIXER's: its data's Page, and riffloop's RskPage).
@@ -57,6 +58,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
    static var OFF_CLR = 3158064;
    static var TRACK_CLR = 5263440;
    static var FOCUS_CLR = 2483199;
+   static var SLOT_H = 480;
    var mCols;
    var mFocus;
    var mFocusOf;
@@ -354,7 +356,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       for(var i = COLUMNS; i < 2 * COLUMNS; i++)
       {
          var c = this.mCols[i];
-         if(c != undefined && c.kind != "music")
+         if(c != undefined && c.kind != "music" && c.kind != "sound")
          {
             any = true;
             off = off || c.state == "off";
@@ -480,6 +482,9 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       var x = LEFT + i % COLUMNS * STEP;
       var cx = x + STEP / 2;
       var f = this["fader" + i];
+      mc.lineStyle(2,0,60);  // (its slot)
+      this.Round(mc,x + 8,LABEL_Y - 6,STEP - 16,SLOT_H,12,0,14);
+      mc.lineStyle(undefined);
       if(c == undefined)
       {
          this.Text(mc,"labelTF",x,LABEL_Y,STEP,"",22,rs.common.Prefs.GREY_CLR,rs.common.Prefs.$HEADLINE_FONT);
@@ -497,8 +502,21 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       if(i == this.mFocus)
       {
          mc.lineStyle(3,FOCUS_CLR,100);
-         this.Round(mc,x + 8,LABEL_Y - 6,STEP - 16,PAD_TOP + PAD_GAP + PAD + 10 - (LABEL_Y - 6),12,0,0);
+         this.Round(mc,x + 8,LABEL_Y - 6,STEP - 16,SLOT_H,12,0,0);
          mc.lineStyle(undefined);
+      }
+      var px = cx - PAD / 2;
+      if(c.kind == "sound")  // (the sound on or off: its pad alone)
+      {
+         if(f != undefined)
+         {
+            f._visible = false;
+         }
+         this.Text(mc,"labelTF",x,LABEL_Y,STEP,c.label,22,c.muted ? rs.common.Prefs.GREY_CLR : rs.common.Prefs.WHITE_CLR,rs.common.Prefs.$HEADLINE_FONT);
+         this.Text(mc,"valueTF",x,TOP + HEIGHT + 14,STEP,"",20,rs.common.Prefs.WHITE_CLR);
+         this.Pad(mc,"topTF",px,PAD_TOP,true,c.muted ? MUTED_CLR : ON_CLR,c.muted ? "MUTED" : "SOUND");
+         this.Text(mc,"bottomTF",x,PAD_TOP + PAD_GAP,STEP,"",14,rs.common.Prefs.GREY_CLR);
+         return undefined;
       }
       var locked = this.Locked(c);
       var level = locked ? 0 : Math.max(0,Math.min(100,c.value));
@@ -542,7 +560,6 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       {
          this.Text(mc,"valueTF",x,TOP + HEIGHT + 14,STEP,Math.round(level) + "%",20,waiting ? rs.common.Prefs.GREY_CLR_HILITE : rs.common.Prefs.WHITE_CLR);
       }
-      var px = cx - PAD / 2;
       if(c.making != "")
       {
          this.Pad(mc,"topTF",px,PAD_TOP,c.making == "make",colour,c.making == "make" ? "MAKE" : c.making);
@@ -550,10 +567,6 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       else if(locked)
       {
          this.Pad(mc,"topTF",px,PAD_TOP,false,colour,"OFF");
-      }
-      else if(c.kind == "music")
-      {
-         this.Text(mc,"topTF",x,PAD_TOP,STEP,"",14,rs.common.Prefs.GREY_CLR);
       }
       else if(c.kind == "all")
       {
@@ -598,7 +611,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
    function SetValue(i, value)
    {
       var c = this.mCols[i];
-      if(c == undefined || this.Locked(c))
+      if(c == undefined || this.Locked(c) || c.kind == "sound")
       {
          return undefined;
       }
@@ -632,7 +645,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
    function TopPad(i)
    {
       var c = this.mCols[i];
-      if(c == undefined || c.kind == "music" || c.state == "off")
+      if(c == undefined || c.state == "off")
       {
          return undefined;
       }
@@ -750,7 +763,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       }
       this.Focus(i);
       var cx = LEFT + at * STEP + STEP / 2;
-      if(my >= TOP - 24 && my <= TOP + HEIGHT + 24 && Math.abs(mx - cx) <= 32 && !this.Locked(this.mCols[i]))
+      if(my >= TOP - 24 && my <= TOP + HEIGHT + 24 && Math.abs(mx - cx) <= 32 && !this.Locked(this.mCols[i]) && this.mCols[i].kind != "sound")
       {
          this.mDrag = i;
          this.SetValue(i,100 * (TOP + HEIGHT - my) / HEIGHT);
