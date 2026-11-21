@@ -27,11 +27,11 @@
 //   resume     the song going on, as Escape does on its pause screen (on that screen only)
 //   kmix ROWS  RS-Keylights' TONE MIXER's rows (its menu in the game, from Learn a Song's pause menu):
 //              ID,PERCENT,MUTED,LABEL each (MUTED 0 or 1), separated by ";" (rs-keylights' volumes and mutes): a
-//              slider each, moved to its value while it shows, its label saying MUTED
-//              (and PARTS: a row each, playing or muted)
+//              slider each, moved to its value while it shows, its label saying MUTED; Return on one turns its
+//              mute over (the key: a click or a drag isn't)
 //   ktones ROWS  its TONES' rows: ID,LABEL,VALUE each (VALUE: the tone it plays, as shown), separated by ";"
-//   kmixed     what was done in the TONE MIXER, PARTS or TONES since it was last asked: "kmixed ID=PERCENT ... ID=mute ...", a
-//              slider moved, or Return on a PARTS row (its mute, for rs-keylights to turn over), or Left or Right
+//   kmixed     what was done in the TONE MIXER or TONES since it was last asked: "kmixed ID=PERCENT ... ID=mute ...", a
+//              slider moved, or Return on a slider (its mute, for rs-keylights to turn over), or Left or Right
 //              on a TONES row ("ID=tone:-1", "ID=tone:1": its tone a step back or on)
 //   riff       Riff Repeater's settings opened over the song, as the game's own Riff Repeater key opens them (on a
 //              song's screen only): with a range set, once it's phrases of its own and picked (RIFF_WAIT frames at
@@ -140,8 +140,13 @@
 #define INPUT_SINK 0x100ba1190  // (code: KEY_DOWN or KEY_UP, the macOS key code, its character): a key, as typed
 #define KEY_DOWN 1
 #define KEY_UP 2
-#define MAC_KEY_LEFT 123  // (macOS key codes: the arrows)
+#define MAC_KEY_LEFT 123  // (macOS key codes: the arrows, Return and the keypad's Enter)
 #define MAC_KEY_RIGHT 124
+#define MAC_KEY_RETURN 36
+#define MAC_KEY_ENTER 76
+#define RETURN_FRAMES 6  // frames after Return goes down that a list's press is its (a click is a press too)
+static unsigned g_frames, g_return_frame;  // (the game's thread) frames gone, and the one Return last went down in
+static int g_return_down;  // (the game's thread) Return down, its press not taken yet
 // The game's mixer: its levels are options of the player's profile (0 to 100), as its mixer menu sets them: one
 // changed, the game applies them all to its sound itself (and its menu, open, shows it), and saves them with the profile
 #define AK_READY 0x10195eac8      // a bool: Wwise has started
@@ -754,8 +759,6 @@ static void open_riff_repeater(void) {
 #define MENU_ROW "rsKeylights"    // its row in the pause menu
 #define MIXER_STAGE "RSKeylights_Mixer"  // its TONE MIXER: rs-keylights' volumes (below)
 #define MIXER_ALIAS "rskeys_mixer"
-#define PARTS_STAGE "RSKeylights_Parts"  // its PARTS: each part playing or muted (below)
-#define PARTS_ALIAS "rskeys_parts"
 #define TONES_STAGE "RSKeylights_Tones"  // its TONES: each part's tone, Left/Right stepping it (below)
 #define TONES_ALIAS "rskeys_tones"
 static int g_menus;  // 1 added (or found added: riffloop loaded again), -1 couldn't be (said once)
@@ -890,8 +893,6 @@ static int make_menus(void) {
     } else if (jfind(buttons, MENU_ROW) && jfind(entries, MENU_STAGE)) {
         made = 1;  // (riffloop loaded again: they're there; a row added since, added)
         uint64_t rows = jfind(entries, MENU_STAGE ".View.Definition.Buttons");
-        if (rows && !jfind(rows, "kparts"))
-            jbutton(rows, "kparts", "PARTS", 1, PARTS_STAGE);
         if (rows && !jfind(rows, "ktones"))
             jbutton(rows, "ktones", "TONES", 2, TONES_STAGE);
     } else {
@@ -924,8 +925,7 @@ static int make_menus(void) {
         uint64_t rows = jobject(definition, "Buttons");
         uint64_t mixer = jbutton(rows, "kmixer", "TONE MIXER", 0, MIXER_STAGE);
         jbool(jobject(mixer, "States"), "Default", 1);  // (the row focused first)
-        jbutton(rows, "kparts", "PARTS", 1, PARTS_STAGE);
-        jbutton(rows, "ktones", "TONES", 2, TONES_STAGE);
+        jbutton(rows, "ktones", "TONES", 1, TONES_STAGE);
         jput_copy(menu, "Transitions", jfind(pause, "Transitions"));
         made = jfind(buttons, MENU_ROW) && jfind(entries, MENU_STAGE) && jfind(entries, MENU_STAGE ".View.Definition.Buttons.kmixer");
         fprintf(stderr, LOG_PREFIX "RS-Keylights' menus %s Learn a Song's pause menu\n", made ? "added to" : "not added to");
@@ -1213,6 +1213,11 @@ static void menu_arrow(int step);
 static int wheel_pre(void *c, void *user) {
     (void)user;
     guest_regs *g = c;
+    if ((int)g->r[RDI] == KEY_DOWN && ((int)g->r[RSI] == MAC_KEY_RETURN || (int)g->r[RSI] == MAC_KEY_ENTER)) {
+        g_return_down = 1;  // (the press that follows: Return's, not a click's)
+        g_return_frame = g_frames;
+        return 0;
+    }
     if ((int)g->r[RDI] == KEY_DOWN && ((int)g->r[RSI] == MAC_KEY_LEFT || (int)g->r[RSI] == MAC_KEY_RIGHT) &&
         g_call_guest) {
         menu_arrow((int)g->r[RSI] == MAC_KEY_LEFT ? -1 : 1);  // (our screens' Left/Right: their movies keep the arrows)
@@ -1397,7 +1402,7 @@ static void make_mixer(const kmix_row *rows, int n) {
         jput_copy(view, "StatesTemplate", jfind(game_view, "StatesTemplate"));
         uint64_t definition = jobject(view, "Definition");
         jtext(definition, "Title", "TONE MIXER");
-        jtext(definition, "SubTitle", "");
+        jtext(definition, "SubTitle", "RETURN: MUTE OR UNMUTE");
         jput_copy(menu, "Transitions", jfind(game_mixer, "Transitions"));
     }
     uint64_t buttons = jobject(jfind(menu, "View.Definition"), "Buttons");  // (a new one: the rows as they are now)
@@ -1465,13 +1470,15 @@ static uintptr_t slider_of(uintptr_t menu, const char *id) {
     return 0;
 }
 
-// (The game's thread: MenuButtonsList's press, ours in its place.) Return (or a click) on a PARTS row: its mute
+// (The game's thread: MenuButtonsList's press, ours in its place.) Return on a TONE MIXER row: its mute
 // turned over here at once (its value), and for rs-keylights to turn over too (a sound as the game's own rows make);
 // any other press the game's (OnSelect: our screens' rows that open one). Not the TONE MIXER's: a click on a slider,
 // to drag it, is a press too.
 static uint64_t list_press(uint64_t menu, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5) {
     char alias[KEY_MOST], path[KEY_MOST];
-    if (game_string((uintptr_t)menu + LIST_ALIAS, alias) == 0 && !strcmp(alias, PARTS_ALIAS) &&
+    int by_return = g_return_down && g_frames - g_return_frame <= RETURN_FRAMES;  // (a click or a drag on a slider is
+    g_return_down = 0;                                                          // a press too: not a mute)
+    if (by_return && game_string((uintptr_t)menu + LIST_ALIAS, alias) == 0 && !strcmp(alias, MIXER_ALIAS) &&
         game_string((uintptr_t)menu + LIST_PRESSED, path) == 0 && !strncasecmp(path, "buttons.", 8)) {
         char *end = strrchr(path, '.');
         if (end && !strcasecmp(end, ".states")) {
@@ -1499,7 +1506,8 @@ static uint64_t list_press(uint64_t menu, uint64_t a1, uint64_t a2, uint64_t a3,
 
 // --- TONES: each part's tone, Left/Right stepping it -------------------------------------------------------------
 // rs-keylights sends its rows ("ktones ID,LABEL,VALUE;...": the tone each part plays); off the screen its entry is
-// made (again) from them, a settings list as PARTS is (its value the tone), and on it a value changed is shown again.
+// made (again) from them, a settings list (ADV DISPLAY SETTINGS' look: its value the tone), and on it a value changed
+// is shown again.
 // Left or Right on a row (menu_arrow, from the input hook) asks rs-keylights to step its tone, as the Launchkey's
 // tone knobs do: its name comes back to show.
 #define MENU_FOCUS 0x80     // a menu's focused control (a slider's screen; a list's rows aren't controls), its ID (a game
@@ -1695,83 +1703,8 @@ static void take_list_press(void) {
     g_list_press = 0;
 }
 
-// --- PARTS: each part playing or muted, Return turning it over ---------------------------------------------------
-// The TONE MIXER's rows as a settings list (the game's ADV DISPLAY SETTINGS' movie and look): a row each, its value
-// PLAYING or MUTED (the "CURRENT SETTING:" line), what Return does said under it, muted ones greyed (Locked: RS
-// Re-ARMed's edit of the movie greys them); Return (the press above) turns its mute over, at once.
-#define PARTS_HELP "Return: mute or unmute it. Muted, it neither sounds nor lights the keys."
-
-static void parts_row(uint64_t row, const kmix_row *k) {
-    jtext(row, "CurrentSettingText", "CURRENT SETTING:");  // (the movie shows it before the value: the game's own
-    // settings menus set it, from their text row 31669 and a colon)
-    jtext(row, "CurrentSettingValue", k->muted ? "MUTED" : "PLAYING");
-    uint64_t states = jfind(row, "States");
-    jbool(states ? states : jobject(row, "States"), "Locked", k->muted);
-}
-
-// (The game's thread.) The PARTS' entry made (again) from the rows
-static void make_parts(const kmix_row *rows, int n) {
-    uint64_t root = call4(GAME_ROOT_GET, 0, 0, 0, 0, 0), db = 0;
-    if (!root)
-        return;
-    call4(GAME_DATABASE, 2, (uintptr_t)&db, root, 0, 0);
-    uint64_t entries = jfind(db, "UI.Menus.Entries"), look = jfind(entries, "AdvancedDisplaySettings");
-    uint64_t menu = jfind(entries, PARTS_STAGE);
-    if (!menu && entries && look) {
-        menu = jobject(entries, PARTS_STAGE);
-        uint64_t controller = jobject(menu, "Controller"), look_view = jfind(look, "View");
-        jtext(controller, "ClassName", "MenuButtonsList");
-        jtext(controller, "Id", PARTS_STAGE);
-        jtext(controller, "Alias", PARTS_ALIAS);
-        jtext(controller, "BackStage", MENU_STAGE);
-        jput_copy(controller, "Childs", jfind(look, "Controller.Childs"));
-        uint64_t view = jobject(menu, "View");
-        jtext(view, "MovieName", "DisplaySettings");
-        jput_copy(view, "ItemTemplate", jfind(look_view, "ItemTemplate"));
-        jput_copy(view, "ChangeTemplate", jfind(look_view, "ChangeTemplate"));
-        jput_copy(view, "StatesTemplate", jfind(look_view, "StatesTemplate"));
-        jtext(jobject(view, "Definition"), "Title", "PARTS");
-        jput_copy(menu, "Transitions", jfind(look, "Transitions"));
-    }
-    uint64_t buttons = jobject(jfind(menu, "View.Definition"), "Buttons");
-    for (int i = 0; i < n && buttons; i++) {
-        uint64_t row = jbutton(buttons, rows[i].id, rows[i].label, i, NULL);
-        jtext(row, "Description", PARTS_HELP);
-        uint64_t states = jobject(row, "States");
-        if (i == 0)
-            jbool(states, "Default", 1);
-        parts_row(row, &rows[i]);
-    }
-    if (!buttons)
-        fprintf(stderr, LOG_PREFIX "PARTS not made: the game's menus have no AdvancedDisplaySettings\n");
-    ref_slot(db, 1);
-}
-
-// (The game's thread, while PARTS shows.) A row's mute changed (here, or sent): its value and grey shown again
-static void parts_screen(const kmix_row *rows, int n, unsigned gen) {
-    uintptr_t menu = screen_of(PARTS_ALIAS);
-    if (!menu)
-        return;
-    for (int i = 0; i < n && gen != g_kmix_shown_gen; i++)
-        if (rows[i].muted != g_kmix_shown_muted[i])
-            g_kmix_relabel = 1;
-    g_kmix_shown_gen = gen;
-    if (!g_kmix_relabel || *(int32_t *)(menu + LIST_STATE) != 0x12)
-        return;
-    uint64_t data = *(uint64_t *)(menu + LIST_BUTTONS);
-    for (int i = 0; i < n && data; i++) {
-        uint64_t row = jfind(data, rows[i].id);
-        if (row)
-            parts_row(row, &rows[i]);
-        g_kmix_shown_muted[i] = rows[i].muted;
-    }
-    *(int32_t *)(menu + LIST_STATE) = 0xf;
-    g_kmix_relabel = 0;
-}
-
-// (The game's thread, each frame.) Off their screens, the TONE MIXER and PARTS made again as the rows change; on the
-// TONE MIXER, its sliders moved to values sent, the ones moved here kept for rs-keylights, and its labels shown again
-// as a mute changes; on PARTS, its values
+// (The game's thread, each frame.) Off its screen, the TONE MIXER made again as the rows change; on it, its sliders
+// moved to values sent, the ones moved here kept for rs-keylights, and its labels shown again as a mute changes
 static void tone_mixer(const char *screen) {
     kmix_row rows[KMIX_MOST];
     pthread_mutex_lock(&g_lock);
@@ -1781,16 +1714,11 @@ static void tone_mixer(const char *screen) {
     pthread_mutex_unlock(&g_lock);
     if (strcmp(screen, MIXER_STAGE))
         g_mixer_frames = 0;
-    if (strcmp(screen, MIXER_STAGE) && strcmp(screen, PARTS_STAGE)) {
+    if (strcmp(screen, MIXER_STAGE)) {
         if (gen != g_kmix_built) {
             make_mixer(rows, n);
-            make_parts(rows, n);
             g_kmix_built = g_kmix_shown_gen = gen;
         }
-        return;
-    }
-    if (!strcmp(screen, PARTS_STAGE)) {
-        parts_screen(rows, n, gen);
         return;
     }
     uintptr_t menu = screen_of(MIXER_ALIAS);
@@ -1863,6 +1791,7 @@ static void tone_mixer(const char *screen) {
 // song's table with the range as phrases of their own (made again as it moves, or another song plays), or as it was
 static int frame_pre(void *c, void *user) {
     (void)c, (void)user;
+    g_frames++;
     char screen[sizeof g_screen];
     screen_name(screen, sizeof screen);
     // The game's own functions are called only once it shows a screen: as it starts, its settings and the rest exist
