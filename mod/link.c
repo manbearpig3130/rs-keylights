@@ -1472,8 +1472,8 @@ static void make_mixer(const kmix_row *rows, int n) {
     }
     uint64_t buttons = jobject(jfind(menu, "View.Definition"), "Buttons");  // (a new one: the rows as they are now)
     for (int i = 0; i < n && buttons; i++) {
-        if (!strcmp(rows[i].kind, "music") || !strcmp(rows[i].kind, "all"))
-            continue;  // (the new mixer's own)
+        if (!strcmp(rows[i].kind, "music") || !strcmp(rows[i].kind, "all") || !strncmp(rows[i].kind, "drums:", 6))
+            continue;  // (the new mixer's own; drums not made yet: its pad makes them)
         char label[sizeof rows[i].label + 10];
         label_of(&rows[i], label, sizeof label);
         uint64_t row = jbutton(buttons, rows[i].id, label, i, NULL);
