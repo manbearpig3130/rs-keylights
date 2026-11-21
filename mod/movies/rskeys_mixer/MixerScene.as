@@ -8,6 +8,11 @@
 // by SortOrder); what's done here goes back one change at a time through RskTake (the frame's), which riffloop asks
 // each frame: "ID=PERCENT", "ID=mute", "ID=lights".
 //
+// Its pages, as the Launchkey's mixer's (its buttons right of its knobs, ▲ and ▼, the page's lit): the tone mixer's
+// (these columns) and the stem mixer's (nothing on it yet); ▲ and ▼ at the panel's top right, or Page Up/Down, turn
+// them ("page=parts", "page=stems" for riffloop: the Launchkey's mixer follows), and the Launchkey's turn them too
+// (RskPage). It opens on its screen's page (MIXER's, STEM MIXER's: its data's Page, and riffloop's RskPage).
+//
 // Keys: Left/Right a column, Up/Down its fader 5%, Return its top pad, Space its bottom pad (riffloop gives them, RskKey:
 // the game's menus keep its keys from their movies). The mouse: a fader dragged, a pad clicked (the game keeps the
 // pointer from its movies too: riffloop says where it is, RskPointer, in the movie's 1280 x 720, and when its button
@@ -36,6 +41,10 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
    static var TRACK_W = 24;
    static var CAP_SCALE = 100;
    static var HELP_Y = 572;
+   static var PAGE_X = 1184;
+   static var PAGE_Y = 38;
+   static var PAGE_SIZE = 36;
+   static var PAGE_GAP = 42;
    static var STEP_KEY = 5;
    static var HOLD_MS = 600;
    static var MUTED_CLR = 16719904;
@@ -48,9 +57,11 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
    var mDrag;
    var mChanges;
    var mActive;
-   var mHelp;
    var mPointerX;
    var mPointerY;
+   var mPage;
+   var mTitles;
+   var mHelps;
    function MixerScene()
    {
       super();
@@ -61,6 +72,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       this.mActive = false;
       this.mPointerX = -1;
       this.mPointerY = -1;
+      this.mPage = "parts";
    }
    function Pointer(x, y)
    {
@@ -78,6 +90,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
    function Init(dataObj)
    {
       super.Init(dataObj);
+      this.mPage = this.mDataObj.Page == "stems" ? "stems" : "parts";
       this.ReadRows(true);
       this.DrawAll();
       var self = this;
@@ -123,10 +136,13 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
    {
       this.mImages.background = this.attachMovie("tools_frame_9slice","backgroundMC",this.getNextHighestDepth(),{_x:40,_y:PANEL_Y,_width:1200,_height:PANEL_H,_alpha:85});
    }
+   // Each page's title and key help (shown as it's on)
    function InitTextFields()
    {
-      this.CreateTextField("titleTF",this.getNextHighestDepth(),{_x:LEFT,_y:40,text:"RS-KEYLIGHTS MIXER",textFilter:"bigDropShadow",format:{font:rs.common.Prefs.$HEADLINE_FONT,size:30,color:rs.common.Prefs.WHITE_CLR}});
-      this.mHelp = this.CreateTextField("helpTF",this.getNextHighestDepth(),{_x:LEFT,_y:HELP_Y,textFilter:"smallDropShadow",text:"LEFT/RIGHT: COLUMN    UP/DOWN: LEVEL    RETURN: TOP PAD    SPACE: BOTTOM PAD    MOUSE: DRAG, CLICK",format:{font:rs.common.Prefs.$BODY_FONT,size:16,color:rs.common.Prefs.GREY_CLR_HILITE}});
+      var title = {font:rs.common.Prefs.$HEADLINE_FONT,size:30,color:rs.common.Prefs.WHITE_CLR};
+      var help = {font:rs.common.Prefs.$BODY_FONT,size:16,color:rs.common.Prefs.GREY_CLR_HILITE};
+      this.mTitles = {parts:this.CreateTextField("titleTF",this.getNextHighestDepth(),{_x:LEFT,_y:40,text:"RS-KEYLIGHTS MIXER",textFilter:"bigDropShadow",format:title}),stems:this.CreateTextField("stemsTitleTF",this.getNextHighestDepth(),{_x:LEFT,_y:40,text:"RS-KEYLIGHTS STEM MIXER",textFilter:"bigDropShadow",format:title})};
+      this.mHelps = {parts:this.CreateTextField("helpTF",this.getNextHighestDepth(),{_x:LEFT,_y:HELP_Y,textFilter:"smallDropShadow",text:"LEFT/RIGHT: COLUMN    UP/DOWN: LEVEL    RETURN: TOP PAD    SPACE: BOTTOM PAD    PAGE UP/DOWN: PAGE    MOUSE: DRAG, CLICK",format:help}),stems:this.CreateTextField("stemsHelpTF",this.getNextHighestDepth(),{_x:LEFT,_y:HELP_Y,textFilter:"smallDropShadow",text:"PAGE UP/DOWN: PAGE    MOUSE: CLICK",format:help})};
    }
    // The rows into columns, by their SortOrder (first: everything; later: what riffloop says now, but not a column's
    // value, mute or lit keys changed here a moment ago, which riffloop's rows are still behind)
@@ -256,10 +272,73 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
    }
    function DrawAll()
    {
+      var parts = this.mPage == "parts";
       for(var i = 0; i < COLUMNS; i++)
       {
-         this.DrawColumn(i);
+         if(parts)
+         {
+            this.DrawColumn(i);
+         }
+         else
+         {
+            this["col" + i]._visible = false;
+            this["fader" + i]._visible = false;
+         }
       }
+      this.mTitles.parts._visible = parts;
+      this.mTitles.stems._visible = !parts;
+      this.mHelps.parts._visible = parts;
+      this.mHelps.stems._visible = !parts;
+      var note = this["stemsMC"];
+      if(note == undefined)
+      {
+         note = this.createEmptyMovieClip("stemsMC",this.getNextHighestDepth());
+         this.Text(note,"noteTF",40,300,1200,"THE SONG'S STEMS: NOTHING HERE YET",22,rs.common.Prefs.GREY_CLR_HILITE);
+      }
+      note._visible = !parts;
+      this.DrawPages();
+   }
+   // The page buttons, as the Launchkey's (right of its knobs): ▲ the tone mixer, ▼ the stem mixer, the page's lit
+   function DrawPages()
+   {
+      var mc = this["pagesMC"];
+      if(mc == undefined)
+      {
+         mc = this.createEmptyMovieClip("pagesMC",this.getNextHighestDepth());
+      }
+      mc.clear();
+      this.PageButton(mc,PAGE_Y,true,this.mPage == "parts");
+      this.PageButton(mc,PAGE_Y + PAGE_GAP,false,this.mPage == "stems");
+   }
+   function PageButton(mc, y, up, lit)
+   {
+      mc.lineStyle(2,16777215,lit ? 35 : 15);
+      this.Round(mc,PAGE_X,y,PAGE_SIZE,PAGE_SIZE,6,lit ? 14540253 : OFF_CLR,lit ? 100 : 90);
+      mc.lineStyle(undefined);
+      var cx = PAGE_X + PAGE_SIZE / 2;
+      var cy = y + PAGE_SIZE / 2;
+      var tip = up ? -7 : 7;
+      mc.beginFill(lit ? 1710618 : rs.common.Prefs.GREY_CLR_HILITE,100);
+      mc.moveTo(cx - 9,cy - tip * 0.7);
+      mc.lineTo(cx + 9,cy - tip * 0.7);
+      mc.lineTo(cx,cy + tip);
+      mc.lineTo(cx - 9,cy - tip * 0.7);
+      mc.endFill();
+   }
+   // To a page (by its buttons, Page Up/Down: for riffloop too; by the Launchkey's, RskPage: not)
+   function SetPage(page, say)
+   {
+      if(page != "parts" && page != "stems" || page == this.mPage)
+      {
+         return undefined;
+      }
+      this.mPage = page;
+      this.mDrag = -1;
+      if(say)
+      {
+         this.Say("page=" + page);
+      }
+      this.DrawAll();
    }
    function Round(mc, x, y, w, h, r, colour, alpha)
    {
@@ -328,6 +407,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
          mc = this.createEmptyMovieClip("col" + i,this.getNextHighestDepth());
       }
       mc.clear();
+      mc._visible = true;
       var x = LEFT + i * STEP;
       var cx = x + STEP / 2;
       var f = this["fader" + i];
@@ -528,6 +608,15 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
          return undefined;
       }
       var c = this.mCols[this.mFocus];
+      if(code == 33 || code == 34)
+      {
+         this.SetPage(code == 33 ? "parts" : "stems",true);
+         return undefined;
+      }
+      if(this.mPage != "parts")
+      {
+         return undefined;
+      }
       if(code == 37)
       {
          var i = this.mFocus - 1;
@@ -577,6 +666,15 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       }
       var mx = this.mPointerX;
       var my = this.mPointerY;
+      if(mx >= PAGE_X && mx <= PAGE_X + PAGE_SIZE && my >= PAGE_Y && my <= PAGE_Y + PAGE_GAP + PAGE_SIZE)
+      {
+         this.SetPage(my < PAGE_Y + PAGE_GAP ? "parts" : "stems",true);
+         return undefined;
+      }
+      if(this.mPage != "parts")
+      {
+         return undefined;
+      }
       var i = Math.floor((mx - LEFT) / STEP);
       if(i < 0 || i >= COLUMNS || this.mCols[i] == undefined)
       {
