@@ -4,12 +4,12 @@
 // sliders (its track, fill and handle, the shared library's images), turned upright, the fill in the column's colour.
 //
 // Its pages, as the Launchkey's mixer's (its buttons right of its knobs, ▲ and ▼, the page's lit):
-// - the tone mixer: the song's parts 1 to 5, the Launchkey keys (7), all of them (8, kind "all": the loudest; moved,
+// - the MIDI mixer (the keyboard's: the tone mixer, as it was): the song's parts 1 to 6, the Launchkey keys (7), all of them (8, kind "all": the loudest; moved,
 //   it moves them all as much; its pad the sound on or off). A drum part not made yet (its kind "drums:make"; being made, "drums:42%"): its fader greyed, and its top
 //   pad makes it, as the Launchkey's.
 // - the stem mixer: the game's song's bass and guitar (2, 3: rearmed-mods' Song Stems; kind "stem:bass",
 //   "stem:guitar"; ":wait" after, dim: not the part played, its level waiting its turn; ":off", greyed: Song Stems
-//   off), the game's Music (7, apart), and MASTER (8, kind "all": the bass and guitar together, as the tone
+//   off; muted, its level kept, greyed, its pad dimmed, not red), the game's Music (7, apart), and MASTER (8, kind "all": the bass and guitar together, as the tone
 //   mixer's all; its pad the sound on or off, as on every page).
 // Each column in a dark slot, as the Launchkey's pads sit (the focused one's edge lit). A page's all muted (its pad:
 // the tone mixer's the sound off; the stem mixer's, its parts), the page's columns greyed with it, the Music aside.
@@ -158,7 +158,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
    {
       var title = {font:rs.common.Prefs.$HEADLINE_FONT,size:30,color:rs.common.Prefs.WHITE_CLR};
       var help = {font:rs.common.Prefs.$BODY_FONT,size:16,color:rs.common.Prefs.GREY_CLR_HILITE};
-      this.mTitles = {parts:this.CreateTextField("titleTF",this.getNextHighestDepth(),{_x:LEFT,_y:40,text:"RS-KEYLIGHTS MIXER",textFilter:"bigDropShadow",format:title}),stems:this.CreateTextField("stemsTitleTF",this.getNextHighestDepth(),{_x:LEFT,_y:40,text:"RS-KEYLIGHTS STEM MIXER",textFilter:"bigDropShadow",format:title})};
+      this.mTitles = {parts:this.CreateTextField("titleTF",this.getNextHighestDepth(),{_x:LEFT,_y:40,text:"RS-KEYLIGHTS MIDI MIXER",textFilter:"bigDropShadow",format:title}),stems:this.CreateTextField("stemsTitleTF",this.getNextHighestDepth(),{_x:LEFT,_y:40,text:"RS-KEYLIGHTS STEM MIXER",textFilter:"bigDropShadow",format:title})};
       this.mHelps = {parts:this.CreateTextField("helpTF",this.getNextHighestDepth(),{_x:LEFT,_y:HELP_Y,textFilter:"smallDropShadow",text:"LEFT/RIGHT: COLUMN    UP/DOWN: LEVEL    RETURN: TOP PAD    SPACE: BOTTOM PAD    PAGE UP/DOWN: PAGE    MOUSE: DRAG, CLICK",format:help}),stems:this.CreateTextField("stemsHelpTF",this.getNextHighestDepth(),{_x:LEFT,_y:HELP_Y,textFilter:"smallDropShadow",text:"LEFT/RIGHT: COLUMN    UP/DOWN: LEVEL    RETURN: MUTE    PAGE UP/DOWN: PAGE    MOUSE: DRAG, CLICK",format:help})};
    }
    // The page's first column (Base(): its first's number)
@@ -202,7 +202,8 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
          var kind = r.Kind == undefined ? "" : String(r.Kind);
          c.making = kind.indexOf("drums:") == 0 ? kind.substr(6) : "";
          c.state = "";
-         if(kind.indexOf("stem:") == 0)  // (the game's song's: "stem:PART", ":wait" or ":off" after)
+         c.stem = kind.indexOf("stem:") == 0;
+         if(c.stem)  // (the game's song's: "stem:PART", ":wait" or ":off" after)
          {
             var words = kind.split(":");
             kind = words[1];
@@ -572,7 +573,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       }
       else
       {
-         this.Text(mc,"valueTF",x,TOP + HEIGHT + 14,STEP,Math.round(level) + "%",20,waiting || silenced ? rs.common.Prefs.GREY_CLR_HILITE : rs.common.Prefs.WHITE_CLR);
+         this.Text(mc,"valueTF",x,TOP + HEIGHT + 14,STEP,Math.round(level) + "%",20,waiting || silenced || c.muted ? rs.common.Prefs.GREY_CLR_HILITE : rs.common.Prefs.WHITE_CLR);
       }
       if(c.making != "")
       {
@@ -588,7 +589,8 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       }
       else
       {
-         this.Pad(mc,"topTF",px,PAD_TOP,true,c.muted ? (waiting ? this.Dim(MUTED_CLR) : MUTED_CLR) : colour,c.muted ? "MUTED" : "ON");
+         var off = c.stem ? this.Dim(colour) : (waiting ? this.Dim(MUTED_CLR) : MUTED_CLR);  // (a stem muted: dimmed)
+         this.Pad(mc,"topTF",px,PAD_TOP,true,c.muted ? off : colour,c.muted ? "MUTED" : "ON");
       }
       if(c.lights < 0)
       {

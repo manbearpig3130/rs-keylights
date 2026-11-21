@@ -762,7 +762,7 @@ static void open_riff_repeater(void) {
 #define MENU_STAGE "RSKeylights"  // our screen's Id (its name in the state: "screen=RSKeylights"), and its alias
 #define MENU_ALIAS "rskeylights"
 #define MENU_ROW "rsKeylights"    // its row in the pause menu
-#define MIXER_STAGE "RSKeylights_Mixer"  // its MIXER, on our own movie (OUR_MOVIES): the Launchkey's mixer page (below)
+#define MIXER_STAGE "RSKeylights_Mixer"  // its MIDI MIXER, on our own movie (OUR_MOVIES): the Launchkey's mixer page (below)
 #define MIXER_ALIAS "rskeys_mixer"
 #define STEMS_STAGE "RSKeylights_Stems"  // its STEM MIXER: the same movie, opened on its other page
 #define STEMS_ALIAS "rskeys_stems"
@@ -933,7 +933,7 @@ static int make_menus(void) {
         jtext(definition, "MenuType", "InGame");
         jput_copy(definition, "Images", jfind(pause_view, "Definition.Images"));
         uint64_t rows = jobject(definition, "Buttons");
-        uint64_t mixer = jbutton(rows, "kmixer", "MIXER", 0, MIXER_STAGE);
+        uint64_t mixer = jbutton(rows, "kmixer", "MIDI MIXER", 0, MIXER_STAGE);
         jbool(jobject(mixer, "States"), "Default", 1);  // (the row focused first)
         jbutton(rows, "kstems", "STEM MIXER", 1, STEMS_STAGE);
         jbutton(rows, "ktones", "TONES", 2, TONES_STAGE);
