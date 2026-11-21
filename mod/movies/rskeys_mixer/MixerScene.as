@@ -129,7 +129,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       this.mHelp = this.CreateTextField("helpTF",this.getNextHighestDepth(),{_x:LEFT,_y:HELP_Y,textFilter:"smallDropShadow",text:"LEFT/RIGHT: COLUMN    UP/DOWN: LEVEL    RETURN: TOP PAD    SPACE: BOTTOM PAD    MOUSE: DRAG, CLICK",format:{font:rs.common.Prefs.$BODY_FONT,size:16,color:rs.common.Prefs.GREY_CLR_HILITE}});
    }
    // The rows into columns, by their SortOrder (first: everything; later: what riffloop says now, but not a column's
-   // value or mute changed here a moment ago, which riffloop's rows are still behind)
+   // value, mute or lit keys changed here a moment ago, which riffloop's rows are still behind)
    function ReadRows(first)
    {
       var rows = this.mDataObj.Buttons;
@@ -145,7 +145,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
          var c = this.mCols[i];
          if(c == undefined || c.id != r.ID)
          {
-            c = {id:r.ID,held:0,heldMute:0,heldMake:0};
+            c = {id:r.ID,held:0,heldMute:0,heldLights:0,heldMake:0};
             this.mCols[i] = c;
             first = true;
          }
@@ -153,11 +153,14 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
          var kind = r.Kind == undefined ? "" : String(r.Kind);
          c.making = kind.indexOf("drums:") == 0 ? kind.substr(6) : "";
          c.kind = c.making == "" ? kind : "drums";
-         if(c.making == "make" && now - c.heldMake < 3000)
+         if(c.making == "make" && c.heldMake > 0 && now - c.heldMake < 3000)  // (pressed: being made)
          {
             c.making = "0%";
          }
-         c.lights = r.Lights == undefined ? -1 : Number(r.Lights);
+         if(first || now - c.heldLights > HOLD_MS)
+         {
+            c.lights = r.Lights == undefined ? -1 : Number(r.Lights);
+         }
          if(first || now - c.held > HOLD_MS)
          {
             c.value = Number(r.Value);
@@ -502,7 +505,10 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       {
          return undefined;
       }
+      c.lights = c.lights > 0 ? 0 : 1;  // (shown at once: riffloop's rows say it next)
+      c.heldLights = getTimer();
       this.Say(c.id + "=lights");
+      this.DrawColumn(i);
    }
    function Focus(i)
    {
