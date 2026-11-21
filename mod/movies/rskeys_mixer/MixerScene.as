@@ -23,14 +23,17 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
    static var COLUMNS = 8;
    static var LEFT = 80;
    static var STEP = 140;
-   static var TOP = 150;
-   static var HEIGHT = 300;
+   static var TOP = 140;
+   static var HEIGHT = 270;
+   static var LABEL_Y = 92;
+   static var PANEL_Y = 30;
+   static var PANEL_H = 600;
    static var PAD = 60;
-   static var PAD_TOP = 498;
-   static var PAD_GAP = 72;
+   static var PAD_TOP = 450;
+   static var PAD_GAP = 70;
    static var RADIUS = 8;
    static var TRACK_W = 24;
-   static var CAP_SCALE = 200;
+   static var CAP_SCALE = 100;
    static var STEP_KEY = 5;
    static var HOLD_MS = 600;
    static var MUTED_CLR = 16719904;
@@ -116,12 +119,12 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
    }
    function InitImages()
    {
-      this.mImages.background = this.attachMovie("tools_frame_9slice","backgroundMC",this.getNextHighestDepth(),{_x:40,_y:30,_width:1200,_height:660,_alpha:85});
+      this.mImages.background = this.attachMovie("tools_frame_9slice","backgroundMC",this.getNextHighestDepth(),{_x:40,_y:PANEL_Y,_width:1200,_height:PANEL_H,_alpha:85});
    }
    function InitTextFields()
    {
-      this.CreateTextField("titleTF",this.getNextHighestDepth(),{_x:LEFT,_y:44,text:"RS-KEYLIGHTS MIXER",format:{font:rs.common.Prefs.$HEADLINE_FONT,size:30,color:rs.common.Prefs.WHITE_CLR}});
-      this.mHelp = this.CreateTextField("helpTF",this.getNextHighestDepth(),{_x:LEFT,_y:648,text:"LEFT/RIGHT: COLUMN    UP/DOWN: LEVEL    RETURN: TOP PAD    SPACE: BOTTOM PAD    MOUSE: DRAG, CLICK",format:{font:rs.common.Prefs.$BODY_FONT,size:16,color:rs.common.Prefs.GREY_CLR_HILITE}});
+      this.CreateTextField("titleTF",this.getNextHighestDepth(),{_x:LEFT,_y:40,text:"RS-KEYLIGHTS MIXER",textFilter:"bigDropShadow",format:{font:rs.common.Prefs.$HEADLINE_FONT,size:30,color:rs.common.Prefs.WHITE_CLR}});
+      this.mHelp = this.CreateTextField("helpTF",this.getNextHighestDepth(),{_x:LEFT,_y:PANEL_Y + PANEL_H - 36,textFilter:"smallDropShadow",text:"LEFT/RIGHT: COLUMN    UP/DOWN: LEVEL    RETURN: TOP PAD    SPACE: BOTTOM PAD    MOUSE: DRAG, CLICK",format:{font:rs.common.Prefs.$BODY_FONT,size:16,color:rs.common.Prefs.GREY_CLR_HILITE}});
    }
    // The rows into columns, by their SortOrder (first: everything; later: what riffloop says now, but not a column's
    // value or mute changed here a moment ago, which riffloop's rows are still behind)
@@ -218,7 +221,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       mc.lineTo(x,y);
       mc.endFill();
    }
-   function Text(mc, name, x, y, w, text, size, colour, font)
+   function Text(mc, name, x, y, w, text, size, colour, font, plain)
    {
       var tf = mc[name];
       if(tf == undefined)
@@ -226,6 +229,10 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
          tf = mc.createTextField(name,mc.getNextHighestDepth(),x,y,w,size + 10);
          tf.embedFonts = true;
          tf.selectable = false;
+         if(plain != true)
+         {
+            tf.filters = [rs.common.TextDefinitions.smallDropShadow];
+         }
       }
       var f = new TextFormat();
       f.font = font == undefined ? rs.common.Prefs.$BODY_FONT : font;
@@ -272,7 +279,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       mc.lineStyle(2,16777215,lit ? 35 : 15);
       this.Round(mc,x,y,PAD,PAD,RADIUS,fill,lit ? 100 : 90);
       mc.lineStyle(undefined);
-      this.Text(mc,name,x - 10,y + PAD / 2 - 11,PAD + 20,word,14,lit ? this.Ink(fill) : rs.common.Prefs.GREY_CLR_HILITE);
+      this.Text(mc,name,x - 10,y + PAD / 2 - 11,PAD + 20,word,14,lit ? this.Ink(fill) : rs.common.Prefs.GREY_CLR_HILITE,undefined,true);
    }
    // The game's slider, upright (its images in a clip turned a quarter: along it, upwards): made once a column
    function Fader(i)
@@ -315,10 +322,10 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       var f = this["fader" + i];
       if(c == undefined)
       {
-         this.Text(mc,"labelTF",x,100,STEP,"",22,rs.common.Prefs.GREY_CLR,rs.common.Prefs.$HEADLINE_FONT);
-         this.Text(mc,"valueTF",x,TOP + HEIGHT + 10,STEP,"",20,rs.common.Prefs.GREY_CLR);
-         this.Text(mc,"topTF",x,PAD_TOP,STEP,"",14,rs.common.Prefs.GREY_CLR);
-         this.Text(mc,"bottomTF",x,PAD_TOP + PAD_GAP,STEP,"",14,rs.common.Prefs.GREY_CLR);
+         this.Text(mc,"labelTF",x,LABEL_Y,STEP,"",22,rs.common.Prefs.GREY_CLR,rs.common.Prefs.$HEADLINE_FONT);
+         this.Text(mc,"valueTF",x,TOP + HEIGHT + 14,STEP,"",20,rs.common.Prefs.GREY_CLR);
+         this.Text(mc,"topTF",x,PAD_TOP,STEP,"",14,rs.common.Prefs.GREY_CLR,undefined,true);
+         this.Text(mc,"bottomTF",x,PAD_TOP + PAD_GAP,STEP,"",14,rs.common.Prefs.GREY_CLR,undefined,true);
          if(f != undefined)
          {
             f._visible = false;
@@ -329,7 +336,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       if(i == this.mFocus)
       {
          mc.lineStyle(3,FOCUS_CLR,100);
-         this.Round(mc,x + 8,88,STEP - 16,PAD_TOP + PAD_GAP + PAD + 14 - 88,12,0,0);
+         this.Round(mc,x + 8,LABEL_Y - 6,STEP - 16,PAD_TOP + PAD_GAP + PAD + 10 - (LABEL_Y - 6),12,0,0);
          mc.lineStyle(undefined);
       }
       var level = Math.max(0,Math.min(100,c.value));
@@ -358,8 +365,8 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
          this.Rect(mc,cx - 5,y,10,TOP + HEIGHT - y,colour,c.muted ? 30 : 90);
          this.Rect(mc,cx - 30,y - 8,60,16,16777215,100);
       }
-      this.Text(mc,"labelTF",x,100,STEP,c.label,22,c.muted ? rs.common.Prefs.GREY_CLR : colour,rs.common.Prefs.$HEADLINE_FONT);
-      this.Text(mc,"valueTF",x,TOP + HEIGHT + 10,STEP,Math.round(level) + "%",20,rs.common.Prefs.WHITE_CLR);
+      this.Text(mc,"labelTF",x,LABEL_Y,STEP,c.label,22,c.muted ? rs.common.Prefs.GREY_CLR : colour,rs.common.Prefs.$HEADLINE_FONT);
+      this.Text(mc,"valueTF",x,TOP + HEIGHT + 14,STEP,Math.round(level) + "%",20,rs.common.Prefs.WHITE_CLR);
       var px = cx - PAD / 2;
       if(c.kind == "music")
       {
