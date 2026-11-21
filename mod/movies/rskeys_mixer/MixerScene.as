@@ -13,6 +13,10 @@
 //   mixer's all; its pad the sound on or off, as on every page).
 // Each column in a dark slot, as the Launchkey's pads sit (the focused one's edge lit). A page's all muted (its pad:
 // the tone mixer's the sound off; the stem mixer's, its parts), the page's columns greyed with it, the Music aside.
+// - TONES (its own screen, Page "tones"): each part's tone on the knobs' page (tone, palm mutes, harmonics), a column
+//   each as the Launchkey's knobs (the drum kit; the keys' tone, 7th): its ▲ ▼ (Up/Down) a step on or back
+//   ("ID=tone:1"), and its pad below whether it follows the song's tone changes (Space: "ID=follow"; none, dark). Its
+//   page as the Launchkey's up arrow has it: three squares (the one it's on filled) left of its ▲ (Page Up: "field=1").
 // ▲ and ▼ at the panel's top right, right of the columns (the columns below the game's arrangement icon, which it draws
 // over the menus), or Page Up/Down,
 // turn them ("page=parts", "page=stems" for riffloop: the Launchkey's mixer follows), and the Launchkey's turn them
@@ -62,6 +66,9 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
    static var TRACK_CLR = 5263440;
    static var FOCUS_CLR = 2483199;
    static var SLOT_H = 462;
+   static var STEP_UP_Y = 152;
+   static var TONE_Y = 192;
+   static var STEP_DOWN_Y = 346;
    var mCols;
    var mFocus;
    var mFocusOf;
@@ -73,6 +80,8 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
    var mPage;
    var mTitles;
    var mHelps;
+   var mField;
+   var mHeldField;
    function MixerScene()
    {
       super();
@@ -85,6 +94,8 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       this.mPointerX = -1;
       this.mPointerY = -1;
       this.mPage = "parts";
+      this.mField = 0;
+      this.mHeldField = 0;
    }
    function Pointer(x, y)
    {
@@ -102,7 +113,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
    function Init(dataObj)
    {
       super.Init(dataObj);
-      this.mPage = this.mDataObj.Page == "stems" ? "stems" : "parts";
+      this.mPage = this.mDataObj.Page == "stems" || this.mDataObj.Page == "tones" ? this.mDataObj.Page : "parts";
       this.ReadRows(true);
       this.mFocus = this.FirstColumn(this.Base());
       this.DrawAll();
@@ -159,12 +170,19 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       var title = {font:rs.common.Prefs.$HEADLINE_FONT,size:30,color:rs.common.Prefs.WHITE_CLR};
       var help = {font:rs.common.Prefs.$BODY_FONT,size:16,color:rs.common.Prefs.GREY_CLR_HILITE};
       this.mTitles = {parts:this.CreateTextField("titleTF",this.getNextHighestDepth(),{_x:LEFT,_y:40,text:"RS-KEYLIGHTS MIDI MIXER",textFilter:"bigDropShadow",format:title}),stems:this.CreateTextField("stemsTitleTF",this.getNextHighestDepth(),{_x:LEFT,_y:40,text:"RS-KEYLIGHTS STEM MIXER",textFilter:"bigDropShadow",format:title})};
-      this.mHelps = {parts:this.CreateTextField("helpTF",this.getNextHighestDepth(),{_x:LEFT,_y:HELP_Y,textFilter:"smallDropShadow",text:"LEFT/RIGHT: COLUMN    UP/DOWN: LEVEL    RETURN: TOP PAD    SPACE: BOTTOM PAD    PAGE UP/DOWN: PAGE    MOUSE: DRAG, CLICK",format:help}),stems:this.CreateTextField("stemsHelpTF",this.getNextHighestDepth(),{_x:LEFT,_y:HELP_Y,textFilter:"smallDropShadow",text:"LEFT/RIGHT: COLUMN    UP/DOWN: LEVEL    RETURN: MUTE    PAGE UP/DOWN: PAGE    MOUSE: DRAG, CLICK",format:help})};
+      this.mTitles.tones0 = this.CreateTextField("tones0TF",this.getNextHighestDepth(),{_x:LEFT,_y:40,text:"RS-KEYLIGHTS TONES",textFilter:"bigDropShadow",format:title});
+      this.mTitles.tones1 = this.CreateTextField("tones1TF",this.getNextHighestDepth(),{_x:LEFT,_y:40,text:"RS-KEYLIGHTS TONES: PALM MUTES",textFilter:"bigDropShadow",format:title});
+      this.mTitles.tones2 = this.CreateTextField("tones2TF",this.getNextHighestDepth(),{_x:LEFT,_y:40,text:"RS-KEYLIGHTS TONES: HARMONICS",textFilter:"bigDropShadow",format:title});
+      this.mHelps = {tones:this.CreateTextField("tonesHelpTF",this.getNextHighestDepth(),{_x:LEFT,_y:HELP_Y,textFilter:"smallDropShadow",text:"LEFT/RIGHT: COLUMN    UP/DOWN: TONE    SPACE: FOLLOW THE SONG'S TONE CHANGES    PAGE UP: TONE, PALM MUTES, HARMONICS    MOUSE: CLICK",format:help}),parts:this.CreateTextField("helpTF",this.getNextHighestDepth(),{_x:LEFT,_y:HELP_Y,textFilter:"smallDropShadow",text:"LEFT/RIGHT: COLUMN    UP/DOWN: LEVEL    RETURN: TOP PAD    SPACE: BOTTOM PAD    PAGE UP/DOWN: PAGE    MOUSE: DRAG, CLICK",format:help}),stems:this.CreateTextField("stemsHelpTF",this.getNextHighestDepth(),{_x:LEFT,_y:HELP_Y,textFilter:"smallDropShadow",text:"LEFT/RIGHT: COLUMN    UP/DOWN: LEVEL    RETURN: MUTE    PAGE UP/DOWN: PAGE    MOUSE: DRAG, CLICK",format:help})};
    }
    // The page's first column (Base(): its first's number)
    function Base()
    {
       return this.mPage == "stems" ? COLUMNS : 0;
+   }
+   function Tones()
+   {
+      return this.mPage == "tones";
    }
    function FirstColumn(base)
    {
@@ -194,7 +212,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
          var c = this.mCols[i];
          if(c == undefined || c.id != r.ID)
          {
-            c = {id:r.ID,held:0,heldMute:0,heldLights:0,heldMake:0};
+            c = {id:r.ID,held:0,heldMute:0,heldLights:0,heldMake:0,heldFollow:0};
             this.mCols[i] = c;
             first = true;
          }
@@ -217,6 +235,21 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
          if(first || now - c.heldLights > HOLD_MS)
          {
             c.lights = r.Lights == undefined ? -1 : Number(r.Lights);
+         }
+         if(r.Tone != undefined)  // (TONES': "NUMBER|GROUP|NAME", whether it follows the song's tone changes, the page)
+         {
+            var said = String(r.Tone).split("|");
+            c.number = said[0];
+            c.group = said.length > 1 ? said[1] : "";
+            c.name = said.length > 2 ? said[2] : "";
+            if(first || now - c.heldFollow > HOLD_MS)
+            {
+               c.follow = r.Follow == undefined ? -1 : Number(r.Follow);
+            }
+            if(first || now - this.mHeldField > HOLD_MS)
+            {
+               this.mField = Number(r.Field) || 0;
+            }
          }
          if(first || now - c.held > HOLD_MS)
          {
@@ -348,6 +381,30 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
    }
    function DrawAll()
    {
+      var tones = this.Tones();
+      this.mTitles.tones0._visible = tones && this.mField == 0;
+      this.mTitles.tones1._visible = tones && this.mField == 1;
+      this.mTitles.tones2._visible = tones && this.mField == 2;
+      this.mHelps.tones._visible = tones;
+      if(tones)
+      {
+         this.mTitles.parts._visible = this.mTitles.stems._visible = false;
+         this.mHelps.parts._visible = this.mHelps.stems._visible = false;
+         for(var t = 0; t < 2 * COLUMNS; t++)
+         {
+            this["fader" + t]._visible = false;
+            if(t < COLUMNS)
+            {
+               this.DrawToneColumn(t);
+            }
+            else
+            {
+               this["col" + t]._visible = false;
+            }
+         }
+         this.DrawPages();
+         return undefined;
+      }
       var base = this.Base();
       for(var i = 0; i < 2 * COLUMNS; i++)
       {
@@ -401,16 +458,31 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
          mc = this.createEmptyMovieClip("pagesMC",this.getNextHighestDepth());
       }
       mc.clear();
+      if(this.Tones())  // (its ▲, lit as the Launchkey's on the arrangements; the page it's on, a square each)
+      {
+         this.PageButton(mc,PAGE_Y,true,true);
+         for(var k = 0; k < 3; k++)
+         {
+            var bx = PAGE_X - 12 - (3 - k) * 14 - (2 - k) * 6;
+            mc.lineStyle(2,16777215,100);
+            this.Rect(mc,bx,PAGE_Y + 11,14,14,16777215,k == this.mField ? 100 : 0);
+            mc.lineStyle(undefined);
+         }
+         return undefined;
+      }
       this.PageButton(mc,PAGE_Y,true,this.mPage == "parts");
       this.PageButton(mc,PAGE_Y + PAGE_GAP,false,this.mPage == "stems");
    }
-   function PageButton(mc, y, up, lit)
+   function PageButton(mc, y, up, lit, x, w, h)
    {
+      x = x == undefined ? PAGE_X : x;
+      w = w == undefined ? PAGE_SIZE : w;
+      h = h == undefined ? PAGE_SIZE : h;
       mc.lineStyle(2,16777215,lit ? 35 : 15);
-      this.Round(mc,PAGE_X,y,PAGE_SIZE,PAGE_SIZE,6,lit ? 14540253 : OFF_CLR,lit ? 100 : 90);
+      this.Round(mc,x,y,w,h,6,lit ? 14540253 : OFF_CLR,lit ? 100 : 90);
       mc.lineStyle(undefined);
-      var cx = PAGE_X + PAGE_SIZE / 2;
-      var cy = y + PAGE_SIZE / 2;
+      var cx = x + w / 2;
+      var cy = y + h / 2;
       var tip = up ? -7 : 7;
       mc.beginFill(lit ? 1710618 : rs.common.Prefs.GREY_CLR_HILITE,100);
       mc.moveTo(cx - 9,cy - tip * 0.7);
@@ -419,11 +491,114 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       mc.lineTo(cx - 9,cy - tip * 0.7);
       mc.endFill();
    }
+   // TONES: a column's tone (its ▲ ▼), the field the knobs are on: in rows of text, as many as its name takes
+   function Lines(mc, name, x, y, w, h, text, size, colour)
+   {
+      var tf = mc[name];
+      if(tf == undefined)
+      {
+         tf = mc.createTextField(name,mc.getNextHighestDepth(),x,y,w,h);
+         tf.embedFonts = true;
+         tf.selectable = false;
+         tf.multiline = true;
+         tf.wordWrap = true;
+         tf.filters = [rs.common.TextDefinitions.smallDropShadow];
+      }
+      var f = new TextFormat();
+      f.font = rs.common.Prefs.$BODY_FONT;
+      f.size = size;
+      f.color = colour;
+      f.align = "center";
+      tf.text = text;
+      tf.setTextFormat(f);
+      return tf;
+   }
+   function DrawToneColumn(i)
+   {
+      var c = this.mCols[i];
+      var mc = this["col" + i];
+      if(mc == undefined)
+      {
+         mc = this.createEmptyMovieClip("col" + i,this.getNextHighestDepth());
+      }
+      mc.clear();
+      mc._visible = i < COLUMNS - 1;  // (its 8th: its page's squares and ▲ above)
+      var x = LEFT + i * STEP;
+      var cx = x + STEP / 2;
+      mc.lineStyle(2,0,60);
+      this.Round(mc,x + 8,LABEL_Y - 6,STEP - 16,SLOT_H,12,0,14);
+      mc.lineStyle(undefined);
+      if(c == undefined)
+      {
+         this.Text(mc,"labelTF",x,LABEL_Y,STEP,"",22,rs.common.Prefs.GREY_CLR,rs.common.Prefs.$HEADLINE_FONT);
+         this.Text(mc,"numberTF",x,TONE_Y,STEP,"",34,rs.common.Prefs.WHITE_CLR,rs.common.Prefs.$HEADLINE_FONT);
+         this.Text(mc,"groupTF",x,TONE_Y + 46,STEP,"",14,rs.common.Prefs.GREY_CLR_HILITE);
+         this.Lines(mc,"nameTF",x + 8,TONE_Y + 68,STEP - 16,76,"",16,rs.common.Prefs.WHITE_CLR);
+         this.Text(mc,"bottomTF",x,PAD_TOP + PAD_GAP,STEP,"",14,rs.common.Prefs.GREY_CLR,undefined,true);
+         return undefined;
+      }
+      var colour = this.KindColour(c.kind);
+      if(i == this.mFocus)
+      {
+         mc.lineStyle(3,FOCUS_CLR,100);
+         this.Round(mc,x + 8,LABEL_Y - 6,STEP - 16,SLOT_H,12,0,0);
+         mc.lineStyle(undefined);
+      }
+      this.Text(mc,"labelTF",x,LABEL_Y,STEP,c.label,22,colour,rs.common.Prefs.$HEADLINE_FONT);
+      this.PageButton(mc,STEP_UP_Y,true,true,cx - 22,44,30);
+      this.Text(mc,"numberTF",x,TONE_Y,STEP,c.number,34,rs.common.Prefs.WHITE_CLR,rs.common.Prefs.$HEADLINE_FONT);
+      this.Text(mc,"groupTF",x,TONE_Y + 46,STEP,c.group.toUpperCase(),14,rs.common.Prefs.GREY_CLR_HILITE);
+      this.Lines(mc,"nameTF",x + 8,TONE_Y + 68,STEP - 16,76,c.name,16,rs.common.Prefs.WHITE_CLR);
+      this.PageButton(mc,STEP_DOWN_Y,false,true,cx - 22,44,30);
+      if(c.kind == "keys" || c.kind == "drums")  // (theirs: no tone changes to follow)
+      {
+         this.Text(mc,"bottomTF",x,PAD_TOP + PAD_GAP,STEP,"",14,rs.common.Prefs.GREY_CLR,undefined,true);
+      }
+      else
+      {
+         this.Pad(mc,"bottomTF",cx - PAD / 2,PAD_TOP + PAD_GAP,c.follow > 0,c.follow == 0 ? this.Dim(colour) : colour,c.follow > 0 ? "FOLLOW" : c.follow == 0 ? "FIXED" : "-");
+      }
+   }
+   // TONES: a step on or back for a column's tone; whether its tone follows the song's tone changes; the next page
+   function StepTone(i, step)
+   {
+      var c = this.mCols[i];
+      if(c != undefined)
+      {
+         this.Say(c.id + "=tone:" + step);
+      }
+   }
+   function ToggleFollow(i)
+   {
+      var c = this.mCols[i];
+      if(c == undefined || c.follow < 0 || c.kind == "keys" || c.kind == "drums")
+      {
+         return undefined;
+      }
+      c.follow = c.follow > 0 ? 0 : 1;  // (shown at once: riffloop's rows say it next)
+      c.heldFollow = getTimer();
+      this.Say(c.id + "=follow");
+      this.DrawToneColumn(i);
+   }
+   function NextField(step)
+   {
+      this.mField = (this.mField + step + 3) % 3;
+      this.mHeldField = getTimer();
+      this.Say("field=" + this.mField);
+      this.DrawAll();
+   }
    // To a page (by its buttons, Page Up/Down: for riffloop too; by the Launchkey's, RskPage: not), on the column it
-   // was on last
+   // was on last (TONES: its own, always)
    function SetPage(page, say)
    {
-      if(page != "parts" && page != "stems" || page == this.mPage)
+      if(page == "tones" && !this.Tones())  // (TONES opened, its data not saying: riffloop's RskPage)
+      {
+         this.mPage = "tones";
+         this.mFocus = this.FirstColumn(0);
+         this.DrawAll();
+         return undefined;
+      }
+      if(page != "parts" && page != "stems" || page == this.mPage || this.Tones())
       {
          return undefined;
       }
@@ -710,6 +885,12 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       }
       var was = this.mFocus;
       this.mFocus = i;
+      if(this.Tones())
+      {
+         this.DrawToneColumn(was);
+         this.DrawToneColumn(i);
+         return undefined;
+      }
       this.DrawColumn(was);
       this.DrawColumn(i);
    }
@@ -721,7 +902,19 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       }
       var c = this.mCols[this.mFocus];
       var base = this.Base();
-      if(code == 33 || code == 34)
+      if(this.Tones() && (code == 33 || code == 34))
+      {
+         this.NextField(code == 33 ? 1 : -1);
+      }
+      else if(this.Tones() && (code == 38 || code == 40))
+      {
+         this.StepTone(this.mFocus,code == 38 ? 1 : -1);
+      }
+      else if(this.Tones() && (code == 32 || code == 13))
+      {
+         this.ToggleFollow(this.mFocus);
+      }
+      else if(code == 33 || code == 34)
       {
          this.SetPage(code == 33 ? "parts" : "stems",true);
       }
@@ -774,6 +967,11 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       }
       var mx = this.mPointerX;
       var my = this.mPointerY;
+      if(this.Tones())
+      {
+         this.ToneMouse(mx,my);
+         return undefined;
+      }
       if(mx >= PAGE_X && mx <= PAGE_X + PAGE_SIZE && my >= PAGE_Y && my <= PAGE_Y + PAGE_GAP + PAGE_SIZE)
       {
          this.SetPage(my < PAGE_Y + PAGE_GAP ? "parts" : "stems",true);
@@ -799,6 +997,34 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       else if(Math.abs(mx - cx) <= PAD / 2 && my >= PAD_TOP + PAD_GAP && my <= PAD_TOP + PAD_GAP + PAD)
       {
          this.BottomPad(i);
+      }
+   }
+   // TONES: the mouse's button down on its ▲ (the next page), a column's ▲ ▼ (its tone a step on, back), its pad below
+   function ToneMouse(mx, my)
+   {
+      if(mx >= PAGE_X && mx <= PAGE_X + PAGE_SIZE && my >= PAGE_Y && my <= PAGE_Y + PAGE_SIZE)
+      {
+         this.NextField(1);
+         return undefined;
+      }
+      var i = Math.floor((mx - LEFT) / STEP);
+      if(i < 0 || i >= COLUMNS - 1 || this.mCols[i] == undefined)
+      {
+         return undefined;
+      }
+      this.Focus(i);
+      var cx = LEFT + i * STEP + STEP / 2;
+      if(Math.abs(mx - cx) <= 26 && my >= STEP_UP_Y - 4 && my <= STEP_UP_Y + 34)
+      {
+         this.StepTone(i,1);
+      }
+      else if(Math.abs(mx - cx) <= 26 && my >= STEP_DOWN_Y - 4 && my <= STEP_DOWN_Y + 34)
+      {
+         this.StepTone(i,-1);
+      }
+      else if(Math.abs(mx - cx) <= PAD / 2 && my >= PAD_TOP + PAD_GAP && my <= PAD_TOP + PAD_GAP + PAD)
+      {
+         this.ToggleFollow(i);
       }
    }
    function OnFrame()

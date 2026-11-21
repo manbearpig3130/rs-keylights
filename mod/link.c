@@ -754,7 +754,6 @@ static void open_riff_repeater(void) {
 #define JSON_SET_BOOL 0x1000fd300    // (ref *out, object, key *, bool)
 #define JSON_SET_NUMBER 0x1000fd380  // (ref *out, object, key *, double: xmm0)
 #define JSON_GET_NUMBER 0x100106190  // (double *out, object, name) -> bool: there
-#define JSON_GET_BOOL 0x100106130    // (uint8_t *out, object, name) -> bool: there
 #define JSON_OBJECT_SET 0x1000fba70  // (object, key *, ref *value): the member set to it (with a reference of its own)
 #define EFD_ALLOC 0x1012efc90        // (size, 0): the game's memory
 #define PROPERTY_OBJECT_CTOR 0x1000f9ad0  // (0x78 bytes): an empty JSON object
@@ -767,7 +766,7 @@ static void open_riff_repeater(void) {
 #define STEMS_STAGE "RSKeylights_Stems"  // its STEM MIXER: the same movie, opened on its other page
 #define STEMS_ALIAS "rskeys_stems"
 #define MIXER_MOVIE "LAS_SongOptionsPhraseSelect"  // our mixer movie, as a menu names it (OUR_MOVIES: a game movie's name)
-#define TONES_STAGE "RSKeylights_Tones"  // its TONES: each part's tone, Left/Right stepping it (below)
+#define TONES_STAGE "RSKeylights_Tones"  // its TONES: each part's tone, as the Launchkey's knobs (our movie too, below)
 #define TONES_ALIAS "rskeys_tones"
 static int g_menus;  // 1 added (or found added: riffloop loaded again), -1 couldn't be (said once)
 
@@ -861,11 +860,6 @@ static uint64_t jobject(uint64_t object, const char *name) {
 static double jget_number(uint64_t object, const char *name, double otherwise) {
     double got = 0.0;
     return object && (call4(JSON_GET_NUMBER, 3, (uintptr_t)&got, object, (uintptr_t)name, 0) & 0xff) ? got : otherwise;
-}
-
-static int jget_bool(uint64_t object, const char *name) {
-    uint8_t got = 0;
-    return object && (call4(JSON_GET_BOOL, 3, (uintptr_t)&got, object, (uintptr_t)name, 0) & 0xff) && got;
 }
 
 // A row of a list: a button, its label, where it's sorted, and the screen it opens (NULL: none of its own)
@@ -1225,15 +1219,15 @@ static int g_mouse_n;
 static int g_pointer_x = -1, g_pointer_y = -1;  // (the game's thread) the pointer on it, in the game's pixels
 static int g_pointer_told_x = -1, g_pointer_told_y = -1;  // (and as its movie was told it last)
 
-static void menu_arrow(int step);
 
 // The MIXER's screens: the page one opens on (its movie's: "parts", the tone mixer; "stems", the stem mixer), or NULL
 // if it isn't one; and its alias
 static const char *mixer_page(const char *screen) {
-    return !strcmp(screen, MIXER_STAGE) ? "parts" : !strcmp(screen, STEMS_STAGE) ? "stems" : NULL;
+    return !strcmp(screen, MIXER_STAGE) ? "parts" : !strcmp(screen, STEMS_STAGE) ? "stems" :
+           !strcmp(screen, TONES_STAGE) ? "tones" : NULL;
 }
 static const char *mixer_alias(const char *screen) {
-    return !strcmp(screen, STEMS_STAGE) ? STEMS_ALIAS : MIXER_ALIAS;
+    return !strcmp(screen, STEMS_STAGE) ? STEMS_ALIAS : !strcmp(screen, TONES_STAGE) ? TONES_ALIAS : MIXER_ALIAS;
 }
 
 static int wheel_pre(void *c, void *user) {
@@ -1256,11 +1250,6 @@ static int wheel_pre(void *c, void *user) {
             g->r[RSP] += 8;  // (the call done here: the game's menu doesn't get it)
             return 1;
         }
-    }
-    if ((int)g->r[RDI] == KEY_DOWN && ((int)g->r[RSI] == MAC_KEY_LEFT || (int)g->r[RSI] == MAC_KEY_RIGHT) &&
-        g_call_guest) {
-        menu_arrow((int)g->r[RSI] == MAC_KEY_LEFT ? -1 : 1);  // (our screens' Left/Right: their movies keep the arrows)
-        return 0;
     }
     if ((int)g->r[RDI] != INPUT_WHEEL || !g_call_guest)
         return 0;  // (never nonzero: that's for a hook that did the call itself)
@@ -1337,10 +1326,8 @@ static char g_kmixed[480];   // (locked) the sliders moved in the game, not aske
 static unsigned g_kmix_built;  // (the game's thread) the rows the entry has
 #define LIST_ID 0xb8        // a menu's Id and alias (game strings)
 #define LIST_ALIAS 0xd8
-#define LIST_PRESSED 0x2e8  // the pressed row's path: Buttons.ID.States
 #define LIST_BUTTONS 0x290  // its rows' JSON objects, by ID (as the movie gets them)
 #define LIST_STATE 0x18c    // 0x12 idle; set to 0xf: its data sent to its movie again (its OnChange)
-#define UI_PLAY_SOUND 0x1002d7c40  // (name): a sound of the game's menus (Nav_Select...)
 
 // "kmix ID,PERCENT,MUTED,LABEL,LIGHTS,KIND;..." (from rs-keylights; an older one's rows end after LABEL, or have no
 // MUTED): its rows, kept; 0, or -1 if it isn't one
@@ -1438,37 +1425,44 @@ static void mixer_row(uint64_t row, const kmix_row *k) {
     jtext(row, "Kind", k->kind[0] ? k->kind : (strcmp(k->id, "keys") ? "lead" : "keys"));
 }
 
-// (The game's thread.) The MIXER's entries (made once: the game's mixer's, on our movie; the STEM MIXER's the same,
-// opening on its other page) and their rows, as they are now: the screens open on them
+// (The game's thread.) One of our movie's screens' entry (MIXER, STEM MIXER, TONES: made once, the game's mixer's on
+// our movie, its Page the one it opens on), found or made; 0 if it can't be
+static uint64_t movie_entry(uint64_t entries, const char *stage) {
+    uint64_t entry = jfind(entries, stage), game_mixer = jfind(entries, "MixerMenu");
+    if (!entry && entries && game_mixer) {
+        entry = jobject(entries, stage);
+        uint64_t controller = jobject(entry, "Controller"), game_view = jfind(game_mixer, "View");
+        jtext(controller, "ClassName", "MenuButtonsList");
+        jtext(controller, "Id", stage);
+        jtext(controller, "Alias", mixer_alias(stage));
+        jtext(controller, "BackStage", MENU_STAGE);
+        jput_copy(controller, "Childs", jfind(game_mixer, "Controller.Childs"));
+        uint64_t view = jobject(entry, "View");
+        jtext(view, "MovieName", MIXER_MOVIE);
+        jput_copy(view, "ItemTemplate", jfind(game_view, "ItemTemplate"));
+        jput_copy(view, "ChangeTemplate", jfind(game_view, "ChangeTemplate"));
+        jput_copy(view, "StatesTemplate", jfind(game_view, "StatesTemplate"));
+        uint64_t definition = jobject(view, "Definition");
+        jtext(definition, "Title", "");  // (the movie has its own)
+        jtext(definition, "SubTitle", "");
+        jtext(definition, "Page", mixer_page(stage));  // (the page it opens on)
+        jput_copy(entry, "Transitions", jfind(game_mixer, "Transitions"));
+    }
+    return entry;
+}
+
+// (The game's thread.) The MIXER's entries (the STEM MIXER's the same, opening on its other page) and their rows, as
+// they are now: the screens open on them
 static void make_mixer(const kmix_row *rows, int n) {
     uint64_t root = call4(GAME_ROOT_GET, 0, 0, 0, 0, 0), db = 0;
     if (!root)
         return;
     call4(GAME_DATABASE, 2, (uintptr_t)&db, root, 0, 0);
-    uint64_t entries = jfind(db, "UI.Menus.Entries"), game_mixer = jfind(entries, "MixerMenu");
+    uint64_t entries = jfind(db, "UI.Menus.Entries");
     static const char *const STAGES[] = {MIXER_STAGE, STEMS_STAGE};
     uint64_t mixer = 0;
     for (size_t at = 0; at < sizeof STAGES / sizeof STAGES[0]; at++) {
-        mixer = jfind(entries, STAGES[at]);
-        if (!mixer && entries && game_mixer) {
-            mixer = jobject(entries, STAGES[at]);
-            uint64_t controller = jobject(mixer, "Controller"), game_view = jfind(game_mixer, "View");
-            jtext(controller, "ClassName", "MenuButtonsList");
-            jtext(controller, "Id", STAGES[at]);
-            jtext(controller, "Alias", mixer_alias(STAGES[at]));
-            jtext(controller, "BackStage", MENU_STAGE);
-            jput_copy(controller, "Childs", jfind(game_mixer, "Controller.Childs"));
-            uint64_t view = jobject(mixer, "View");
-            jtext(view, "MovieName", MIXER_MOVIE);
-            jput_copy(view, "ItemTemplate", jfind(game_view, "ItemTemplate"));
-            jput_copy(view, "ChangeTemplate", jfind(game_view, "ChangeTemplate"));
-            jput_copy(view, "StatesTemplate", jfind(game_view, "StatesTemplate"));
-            uint64_t definition = jobject(view, "Definition");
-            jtext(definition, "Title", "");  // (the movie has its own)
-            jtext(definition, "SubTitle", "");
-            jtext(definition, "Page", mixer_page(STAGES[at]));  // (the page it opens on)
-            jput_copy(mixer, "Transitions", jfind(game_mixer, "Transitions"));
-        }
+        mixer = movie_entry(entries, STAGES[at]);
         uint64_t columns = mixer ? jobject(jfind(mixer, "View.Definition"), "Buttons") : 0;  // (its rows, as now: the
         for (int i = 0, parts = 0; i < n && columns; i++) {                                // tone mixer's, both)
             int column = rows[i].column >= -1 ? rows[i].column : mixer_column(&rows[i], &parts);
@@ -1504,17 +1498,15 @@ static uintptr_t screen_of(const char *name) {
     return menu && peek(menu, &class, sizeof class) && class == g_slide + LIST_CLASS ? menu : 0;
 }
 
-// --- TONES: each part's tone, Left/Right stepping it -------------------------------------------------------------
-// rs-keylights sends its rows ("ktones ID,LABEL,VALUE;...": the tone each part plays); off the screen its entry is
-// made (again) from them, a settings list (ADV DISPLAY SETTINGS' look: its value the tone), and on it a value changed
-// is shown again.
-// Left or Right on a row (menu_arrow, from the input hook) asks rs-keylights to step its tone, as the Launchkey's
-// tone knobs do: its name comes back to show.
-#define MENU_FOCUS 0x80     // a menu's focused control (a slider's screen; a list's rows aren't controls), its ID (a game
-#define CONTROL_NAME 0x28   // string) at CONTROL_NAME
-#define TONES_HELP "Left/Right: the tone a step back or on, as the Launchkey's tone knobs step."
+// --- TONES: each part's tone, as the Launchkey's knobs ------------------------------------------------------------
+// rs-keylights sends its rows ("ktones ID,LABEL,VALUE,KIND,FOLLOW,COLUMN,PAGE;...": the tone each part plays on the
+// knobs' page, "NUMBER|GROUP|NAME"; whether it follows the song's tone changes, 1, 0, -1 none; its column; the page, 0
+// tone, 1 palm mutes, 2 harmonics); off the screen its entry is made (again) from them, on our movie (its tones page,
+// the MIXER's screen below: "ID=tone:1", "ID=follow", "field=1" taken from it, for rs-keylights' kmixed), and on it
+// its rows are sent again as they change.
 typedef struct {
-    char id[16], label[40], value[48];
+    char id[16], label[40], value[48], kind[12];
+    int follow, column, page;
 } ktone_row;
 static ktone_row g_ktone[KMIX_MOST];  // (locked) as rs-keylights sent them last
 static int g_ktone_n;
@@ -1524,6 +1516,7 @@ static unsigned g_ktone_built, g_ktone_shown;  // (the game's thread) the rows i
 // "ktones ID,LABEL,VALUE;...": its rows, kept; 0, or -1 if it isn't one
 static int ktones_command(const char *text) {
     ktone_row rows[KMIX_MOST];
+    memset(rows, 0, sizeof rows);
     int n = 0;
     for (const char *at = text + 7; *at && n < KMIX_MOST;) {
         const char *end = strchr(at, ';');
@@ -1537,6 +1530,15 @@ static int ktones_command(const char *text) {
         if (!label || !value || label == row || label - row >= (long)sizeof rows[n].id)
             return -1;
         *label++ = 0, *value++ = 0;
+        char *kind = strchr(value, ','), *follow = kind ? strchr(kind + 1, ',') : NULL;
+        char *column = follow ? strchr(follow + 1, ',') : NULL, *page = column ? strchr(column + 1, ',') : NULL;
+        memset(&rows[n], 0, sizeof rows[n]);
+        rows[n].follow = -1, rows[n].column = n;
+        if (page) {  // (laid out as the Launchkey's; an older rs-keylights': a row each, in turn)
+            *kind++ = 0, *follow++ = 0, *column++ = 0, *page++ = 0;
+            snprintf(rows[n].kind, sizeof rows[n].kind, "%s", kind);
+            rows[n].follow = atoi(follow), rows[n].column = atoi(column), rows[n].page = atoi(page);
+        }
         snprintf(rows[n].id, sizeof rows[n].id, "%s", row);
         snprintf(rows[n].label, sizeof rows[n].label, "%s", label);
         snprintf(rows[n].value, sizeof rows[n].value, "%s", value);
@@ -1553,49 +1555,38 @@ static int ktones_command(const char *text) {
     return 0;
 }
 
+// A row's data for our movie's tones page (MixerScene.as reads them)
 static void tones_row(uint64_t row, const ktone_row *k) {
-    jtext(row, "CurrentSettingText", "CURRENT SETTING:");
-    jtext(row, "CurrentSettingValue", k->value);
+    jtext(row, "Label", k->label);
+    jtext(row, "Tone", k->value);
+    jtext(row, "Kind", k->kind[0] ? k->kind : "lead");
+    jnumber(row, "Follow", k->follow);
+    jnumber(row, "Field", k->page);
 }
 
-// (The game's thread.) The TONES' entry made (again) from the rows
+// (The game's thread.) The TONES' entry (on our movie, its tones page) and its rows, as they are now
 static void make_tones(const ktone_row *rows, int n) {
     uint64_t root = call4(GAME_ROOT_GET, 0, 0, 0, 0, 0), db = 0;
     if (!root)
         return;
     call4(GAME_DATABASE, 2, (uintptr_t)&db, root, 0, 0);
-    uint64_t entries = jfind(db, "UI.Menus.Entries"), look = jfind(entries, "AdvancedDisplaySettings");
-    uint64_t menu = jfind(entries, TONES_STAGE);
-    if (!menu && entries && look) {
-        menu = jobject(entries, TONES_STAGE);
-        uint64_t controller = jobject(menu, "Controller"), look_view = jfind(look, "View");
-        jtext(controller, "ClassName", "MenuButtonsList");
-        jtext(controller, "Id", TONES_STAGE);
-        jtext(controller, "Alias", TONES_ALIAS);
-        jtext(controller, "BackStage", MENU_STAGE);
-        jput_copy(controller, "Childs", jfind(look, "Controller.Childs"));
-        uint64_t view = jobject(menu, "View");
-        jtext(view, "MovieName", "DisplaySettings");
-        jput_copy(view, "ItemTemplate", jfind(look_view, "ItemTemplate"));
-        jput_copy(view, "ChangeTemplate", jfind(look_view, "ChangeTemplate"));
-        jput_copy(view, "StatesTemplate", jfind(look_view, "StatesTemplate"));
-        jtext(jobject(view, "Definition"), "Title", "TONES");
-        jput_copy(menu, "Transitions", jfind(look, "Transitions"));
-    }
-    uint64_t buttons = jobject(jfind(menu, "View.Definition"), "Buttons");
+    uint64_t menu = movie_entry(jfind(db, "UI.Menus.Entries"), TONES_STAGE);
+    uint64_t buttons = menu ? jobject(jfind(menu, "View.Definition"), "Buttons") : 0;  // (its rows, as now)
     for (int i = 0; i < n && buttons; i++) {
-        uint64_t row = jbutton(buttons, rows[i].id, rows[i].label, i, NULL);
-        jtext(row, "Description", TONES_HELP);
-        if (i == 0)
+        if (rows[i].column < 0 || rows[i].column >= 8)
+            continue;
+        uint64_t row = jbutton(buttons, rows[i].id, rows[i].label, rows[i].column, NULL);
+        if (rows[i].column == 0)
             jbool(jobject(row, "States"), "Default", 1);
         tones_row(row, &rows[i]);
     }
-    if (!buttons)
-        fprintf(stderr, LOG_PREFIX "TONES not made: the game's menus have no AdvancedDisplaySettings\n");
+    if (!menu)
+        fprintf(stderr, LOG_PREFIX "TONES not made: the game's menus have no MixerMenu\n");
     ref_slot(db, 1);
 }
 
-// (The game's thread, each frame.) Off its screen, TONES made again as its rows change; on it, its values shown again
+// (The game's thread, each frame.) Off its screen, TONES made again as its rows change (on it: the MIXER's screen,
+// below, sends them)
 static void tones_screen(const char *screen) {
     ktone_row rows[KMIX_MOST];
     pthread_mutex_lock(&g_lock);
@@ -1603,79 +1594,10 @@ static void tones_screen(const char *screen) {
     unsigned gen = g_ktone_gen;
     memcpy(rows, g_ktone, sizeof rows[0] * (size_t)n);
     pthread_mutex_unlock(&g_lock);
-    if (strcmp(screen, TONES_STAGE)) {
-        if (gen != g_ktone_built) {
-            make_tones(rows, n);
-            g_ktone_built = g_ktone_shown = gen;
-        }
-        return;
+    if (strcmp(screen, TONES_STAGE) && gen != g_ktone_built) {
+        make_tones(rows, n);
+        g_ktone_built = g_ktone_shown = gen;
     }
-    uintptr_t menu = screen_of(TONES_ALIAS);
-    if (!menu || gen == g_ktone_shown || *(int32_t *)(menu + LIST_STATE) != 0x12)
-        return;  // (idle: its data sent again, its values as they are now)
-    uint64_t data = *(uint64_t *)(menu + LIST_BUTTONS);
-    for (int i = 0; i < n && data; i++) {
-        uint64_t row = jfind(data, rows[i].id);
-        if (row)
-            tones_row(row, &rows[i]);
-    }
-    *(int32_t *)(menu + LIST_STATE) = 0xf;
-    g_ktone_shown = gen;
-}
-
-// The focused row of one of our screens, of these IDs: the list's focused path ("Buttons.<ID>.States", what a press
-// acts on: the list keeps it as the focus moves), its focused control's (a slider's screen), or the row whose
-// States.Focus is on; its place in ids, or -1
-static int focused_row(uintptr_t menu, char ids[][16], int n) {
-    char id[KEY_MOST], path[KEY_MOST];
-    uint64_t focus = 0;
-    if (game_string(menu + LIST_PRESSED, path) == 0 && !strncasecmp(path, "buttons.", 8)) {
-        char *end = strrchr(path, '.');
-        if (end && !strcasecmp(end, ".states")) {
-            *end = 0;
-            for (int i = 0; i < n; i++)
-                if (!strcasecmp(ids[i], path + 8))
-                    return i;
-        }
-    }
-    if (peek(menu + MENU_FOCUS, &focus, sizeof focus) && focus && game_string((uintptr_t)focus + CONTROL_NAME, id) == 0)
-        for (int i = 0; i < n; i++)
-            if (!strcmp(ids[i], id))
-                return i;
-    uint64_t data = *(uint64_t *)(menu + LIST_BUTTONS);
-    for (int i = 0; i < n && data; i++)
-        if (jget_bool(jfind(jfind(data, ids[i]), "States"), "Focus"))
-            return i;
-    return -1;
-}
-
-// (The game's thread: a key down, in the input hook.) Left or Right on TONES: its row's tone a step back or on, for
-// rs-keylights, with a sound as the game's lists make. Here, not in the screen's input: the keys reach the game's
-// movie (DisplaySettings), which keeps the arrows, and our screen's input never sees them.
-static void menu_arrow(int step) {
-    char screen[sizeof g_screen], ids[KMIX_MOST][16];
-    pthread_mutex_lock(&g_lock);
-    memcpy(screen, g_screen, sizeof screen);
-    int tones = !strcmp(screen, TONES_STAGE), n = 0;
-    for (; tones && n < g_ktone_n; n++)
-        memcpy(ids[n], g_ktone[n].id, sizeof ids[n]);
-    pthread_mutex_unlock(&g_lock);
-    uintptr_t menu = tones ? screen_of(TONES_ALIAS) : 0;
-    if (!menu)
-        return;
-    int at = focused_row(menu, ids, n);
-    if (at < 0) {
-        static int said;
-        if (!said++)
-            fprintf(stderr, LOG_PREFIX "Left/Right on %s: no focused row found\n", screen);
-        return;
-    }
-    pthread_mutex_lock(&g_lock);
-    size_t end = strlen(g_kmixed);
-    if (end + strlen(ids[at]) + 10 < sizeof g_kmixed)
-        snprintf(g_kmixed + end, sizeof g_kmixed - end, " %s=tone:%d", ids[at], step);
-    pthread_mutex_unlock(&g_lock);
-    call4(UI_PLAY_SOUND, 1, (uintptr_t)(step < 0 ? "Nav_Up" : "Nav_Down"), 0, 0, 0);
 }
 
 // (The game's thread: MenuButtonsList's input, ours in its place.) On the MIXER, the pointer and the mouse's button
@@ -1689,7 +1611,7 @@ static uint64_t list_input(uint64_t menu, uint64_t source, uint64_t action, uint
                            uint64_t s1, uint64_t s2) {
     char alias[KEY_MOST];
     if ((action == INPUT_POINTER || action == INPUT_CLICK) && game_string((uintptr_t)menu + LIST_ALIAS, alias) == 0 &&
-        (!strcmp(alias, MIXER_ALIAS) || !strcmp(alias, STEMS_ALIAS))) {
+        (!strcmp(alias, MIXER_ALIAS) || !strcmp(alias, STEMS_ALIAS) || !strcmp(alias, TONES_ALIAS))) {
         g_pointer_x = (int)x, g_pointer_y = (int)y;
         if (action == INPUT_CLICK && g_mouse_n < (int)sizeof g_mouse)
             g_mouse[g_mouse_n++] = (int)up == 0;
@@ -1787,7 +1709,26 @@ static void mixer_screen(const char *screen, const kmix_row *rows, int n, unsign
         g_movie_keys_n = g_mouse_n = 0;
         return;  // (not idle: its movie loading, or busy with what it was sent)
     }
-    if (gen != g_mixer_shown) {
+    int tones = !strcmp(page, "tones");
+    if (tones) {  // (TONES: its rows)
+        ktone_row toned[KMIX_MOST];
+        pthread_mutex_lock(&g_lock);
+        int toned_n = g_ktone_n;
+        unsigned toned_gen = g_ktone_gen;
+        memcpy(toned, g_ktone, sizeof toned[0] * (size_t)toned_n);
+        pthread_mutex_unlock(&g_lock);
+        if (toned_gen != g_ktone_shown) {
+            uint64_t data = *(uint64_t *)(menu + LIST_BUTTONS);
+            for (int i = 0; i < toned_n && data; i++) {
+                uint64_t row = jfind(data, toned[i].id);
+                if (row)
+                    tones_row(row, &toned[i]);
+            }
+            *(int32_t *)(menu + LIST_STATE) = 0xf;
+            g_ktone_shown = toned_gen;
+            return;
+        }
+    } else if (gen != g_mixer_shown) {
         uint64_t data = *(uint64_t *)(menu + LIST_BUTTONS);
         for (int i = 0; i < n && data; i++) {
             uint64_t row = jfind(data, rows[i].id);
@@ -1803,8 +1744,9 @@ static void mixer_screen(const char *screen, const kmix_row *rows, int n, unsign
         movie_call(menu, "RskPage", page, got);  // pages from before, not)
         snprintf(opened, sizeof opened, "%s", screen);
         paged = asked_gen;
-    } else if (paged != asked_gen) {  // (the Launchkey's mixer on another page)
-        movie_call(menu, "RskPage", asked, got);
+    } else if (paged != asked_gen) {  // (the Launchkey's mixer on another page; not TONES')
+        if (!tones)
+            movie_call(menu, "RskPage", asked, got);
         paged = asked_gen;
     }
     for (int i = 0; i < g_movie_keys_n; i++) {
