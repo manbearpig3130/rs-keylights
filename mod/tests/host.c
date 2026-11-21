@@ -35,7 +35,7 @@ static uintptr_t g_globals[0x10000];  // the image's globals from 0x1018e0000: t
 static unsigned char g_ui[0x50], g_screen[0x100], g_menu[0x10];
 static int64_t g_list_moved;  // (the song list's move: how far up, and how often)
 static int g_list_moves;
-static int g_accepts = 1, g_pause_events, g_keys[64], g_key_count;  // (the menu takes UI events; the pause events
+static int g_accepts = 1, g_pause_events, g_riff_events, g_keys[64], g_key_count;  // (the menu takes UI events; the pause events
 // it was sent, and the keys typed: code, key code and character)
 static unsigned char g_game_object[0x40], g_game_data[0x40], g_settings[0x40];
 static uint64_t g_picked[2][3];  // what Riff Repeater's menu setters were called with: start, end
@@ -80,6 +80,8 @@ uint64_t rc_call_guest(uint64_t fn, const uint64_t *ints, int nint, const uint64
         return 0xdead00 | (uint64_t)g_accepts;  // (only al counts)
     if (fn - rc_slide == 0x100314f70 && nint == 3 && ints[0] == (uintptr_t)g_menu && ints[1] == 0x98 && ints[2] == 0)
         g_pause_events++;
+    if (fn - rc_slide == 0x100314f70 && nint == 3 && ints[0] == (uintptr_t)g_menu && ints[1] == 0x87 && ints[2] == 0)
+        g_riff_events++;
     if (fn - rc_slide == 0x1002ee890 && nint == 2)
         g_list_moved = (int64_t)ints[1], g_list_moves++;
     if ((fn - rc_slide == 0x1002e6380 || fn - rc_slide == 0x1002e5df0) && nint == 2 && g_mixer_menu &&
@@ -332,6 +334,15 @@ int main(int argc, char **argv) {
     check(as_it_was(&song), "outside its phrases: nothing changed");
     send_command("status", reply, sizeof reply);
     check(strstr(reply, "riff=0") != NULL, reply);
+    send_command("loop 2 20", reply, sizeof reply);  // (from before its first phrase, as one set at its very start)
+    frame();
+    check(start_of(&song, 0) == 8.0f && end_of(&song, 1) == 20.0f && start_of(&song, 2) == 20.0f,
+          "starting before its first phrase: from that one's start");
+    send_command("status", reply, sizeof reply);
+    check(strstr(reply, "riff=1") != NULL && strstr(reply, "phrases=1-2") != NULL, reply);
+    send_command("off", reply, sizeof reply);
+    frame();
+    check(as_it_was(&song), "and put back");
 
     send_command("loop 20 30", reply, sizeof reply);
     frame();
@@ -391,6 +402,45 @@ int main(int argc, char **argv) {
     frame();
     check(g_pause_events == 3, "on any screen, sent to the menu taking UI events (as on losing focus)");
 
+    // Riff Repeater opened: on a song's screen, its own key's event (no range: at once); elsewhere nothing
+    send_command("off", reply, sizeof reply);
+    on_screen("LearnASong_Game");
+    send_command("riff", reply, sizeof reply);
+    frame();
+    check(g_riff_events == 1, "riff: Riff Repeater's event, to the song's screen");
+    frame();
+    check(g_riff_events == 1, "once");
+    on_screen("LearnASong_Pause");
+    send_command("riff", reply, sizeof reply);
+    frame();
+    check(g_riff_events == 1, "not on a song's screen: not sent");
+    on_screen("LearnASong_Game");
+    frame();
+    check(g_riff_events == 1, "and not later either");
+    send_command("loop 60 70", reply, sizeof reply);  // (no song seen: the range can't be made)
+    send_command("riff", reply, sizeof reply);
+    for (int i = 0; i < 30; i++)
+        frame();
+    check(g_riff_events == 1, "a range not made yet: waited for it");
+    frame();
+    check(g_riff_events == 2, "then opened all the same");
+    send_command("off", reply, sizeof reply);
+    frame();
+
+    // RS-Keylights' TONE MIXER: its rows taken (an error for what isn't one), nothing moved in the game yet
+    send_command("kmix a0,63.5,1,Lead;keys,80,0,Launchkey keys", reply, sizeof reply);
+    check(!strncmp(reply, "riffloop hook=", 14), reply);
+    send_command("kmix a0,63.5,Lead", reply, sizeof reply);
+    check(!strncmp(reply, "riffloop hook=", 14), "kmix without its mute (an rs-keylights from before them): taken");
+    send_command("kmix a0", reply, sizeof reply);
+    check(strstr(reply, "riffloop error") != NULL, "kmix without a value and label: an error");
+    send_command("kmixed", reply, sizeof reply);
+    check(!strcmp(reply, "kmixed"), reply);
+    send_command("ktones a0,LEAD,079 OVERDRIVE GT;keys,LAUNCHKEY KEYS,001 GRAND PIANO", reply, sizeof reply);
+    check(!strncmp(reply, "riffloop hook=", 14), "ktones: taken");
+    send_command("ktones a0,LEAD", reply, sizeof reply);
+    check(strstr(reply, "riffloop error") != NULL, "ktones without a value: an error");
+
     // Keys typed, as on the keyboard: one at a time, pressed a frame then let go
     g_key_count = 0;
     send_command("key down", reply, sizeof reply);
@@ -446,6 +496,14 @@ int main(int argc, char **argv) {
     *(float *)(played + 0x4dc) = 34.5f;  // (stepped through, paused)
     send_command("status", reply, sizeof reply);
     check(strstr(reply, "t=34.500 from=scan") != NULL, "its time as it goes");
+    // A range with only that one (Riff Repeater not open yet in this song): made and picked all the same, so its
+    // menu opens on it the first time too
+    send_command("loop 41 46", reply, sizeof reply);
+    frame();
+    send_command("status", reply, sizeof reply);
+    check(strstr(reply, "riff=1") != NULL && strstr(reply, "from=scan") != NULL, reply);
+    send_command("off", reply, sizeof reply);
+    frame();
     // The player's note counts: the game's note statistics found by their class (and mark), each frame's changes
     // kept with the song's time
     send_command("notes 0", reply, sizeof reply);
