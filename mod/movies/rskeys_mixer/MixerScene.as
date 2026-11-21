@@ -11,7 +11,8 @@
 //   "stem:guitar"; ":wait" after, dim: not the part played, its level waiting its turn; ":off", greyed: Song Stems
 //   off), the game's Music (7, apart), and MASTER (8, kind "all": the bass and guitar together, as the tone
 //   mixer's all; its pad the sound on or off, as on every page).
-// Each column in a dark slot, as the Launchkey's pads sit (the focused one's edge lit).
+// Each column in a dark slot, as the Launchkey's pads sit (the focused one's edge lit). A page's all muted (its pad:
+// the tone mixer's the sound off; the stem mixer's, its parts), the page's columns greyed with it, the Music aside.
 // ▲ and ▼ at the panel's top right, right of the columns (the columns below the game's arrangement icon, which it draws
 // over the menus), or Page Up/Down,
 // turn them ("page=parts", "page=stems" for riffloop: the Launchkey's mixer follows), and the Launchkey's turn them
@@ -226,6 +227,25 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
          }
       }
       this.AllValue();
+   }
+   // A column silenced by its page's all (muted), the Music aside (its own mute kept, shown when it's back)
+   function Silenced(i)
+   {
+      var c = this.mCols[i];
+      if(c == undefined || c.kind == "all" || c.kind == "music")
+      {
+         return false;
+      }
+      var base = i < COLUMNS ? 0 : COLUMNS;
+      for(var k = base; k < base + COLUMNS; k++)
+      {
+         var a = this.mCols[k];
+         if(a != undefined && a.kind == "all")
+         {
+            return a.muted == true;
+         }
+      }
+      return false;
    }
    // A column that can't be moved or muted (yet): a drum part not made, the game's song's parts without Song Stems
    function Locked(c)
@@ -503,7 +523,8 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
          return undefined;
       }
       var waiting = c.state == "wait";
-      var colour = waiting ? this.Dim(this.KindColour(c.kind)) : this.KindColour(c.kind);
+      var silenced = this.Silenced(i);
+      var colour = waiting || silenced ? this.Dim(this.KindColour(c.kind)) : this.KindColour(c.kind);
       if(i == this.mFocus)
       {
          mc.lineStyle(3,FOCUS_CLR,100);
@@ -524,7 +545,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
          {
             f.fill._xscale = along / f.fill.originalWidth * 100;
             var tint = new flash.geom.ColorTransform();
-            tint.rgb = c.muted ? rs.common.Prefs.GREY_CLR : colour;
+            tint.rgb = c.muted || silenced ? rs.common.Prefs.GREY_CLR : colour;
             f.fill.transform.colorTransform = tint;
          }
          else
@@ -540,7 +561,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
          this.Rect(mc,cx - 5,y,10,TOP + HEIGHT - y,colour,c.muted ? 30 : 90);
          this.Rect(mc,cx - 30,y - 8,60,16,16777215,100);
       }
-      this.Text(mc,"labelTF",x,LABEL_Y,STEP,c.label,22,c.muted || locked ? rs.common.Prefs.GREY_CLR : colour,rs.common.Prefs.$HEADLINE_FONT);
+      this.Text(mc,"labelTF",x,LABEL_Y,STEP,c.label,22,c.muted || locked || silenced ? rs.common.Prefs.GREY_CLR : colour,rs.common.Prefs.$HEADLINE_FONT);
       if(c.making != "")
       {
          this.Text(mc,"valueTF",x,TOP + HEIGHT + 14,STEP,c.making == "make" ? "NOT MADE" : "MAKING",20,rs.common.Prefs.GREY_CLR_HILITE);
@@ -551,7 +572,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       }
       else
       {
-         this.Text(mc,"valueTF",x,TOP + HEIGHT + 14,STEP,Math.round(level) + "%",20,waiting ? rs.common.Prefs.GREY_CLR_HILITE : rs.common.Prefs.WHITE_CLR);
+         this.Text(mc,"valueTF",x,TOP + HEIGHT + 14,STEP,Math.round(level) + "%",20,waiting || silenced ? rs.common.Prefs.GREY_CLR_HILITE : rs.common.Prefs.WHITE_CLR);
       }
       if(c.making != "")
       {
@@ -657,7 +678,14 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       c.muted = !c.muted;
       c.heldMute = getTimer();
       this.Say(c.id + "=mute");
-      this.DrawColumn(i);
+      if(c.kind == "all")  // (its page's columns with it)
+      {
+         this.DrawAll();
+      }
+      else
+      {
+         this.DrawColumn(i);
+      }
    }
    function BottomPad(i)
    {
