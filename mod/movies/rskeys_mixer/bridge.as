@@ -21,10 +21,6 @@ function RskPointer(a)
    }
    return "";
 }
-function RskDebug(a)
-{
-   return mScene == null ? "-" : Math.round(mScene.mPointerX) + "," + Math.round(mScene.mPointerY) + (mScene.mActive ? " a" : " i");
-}
 function RskMouse(a)
 {
    if(mScene != null)
