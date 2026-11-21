@@ -26,9 +26,11 @@
 //              screens take it or not)
 //   resume     the song going on, as Escape does on its pause screen (on that screen only)
 //   kmix ROWS  RS-Keylights' MIXER's rows (its menu in the game, from Learn a Song's pause menu, on our own movie):
-//              ID,PERCENT,MUTED,LABEL,LIGHTS,KIND each (MUTED 0 or 1; LIGHTS its lit keys, 0 or 1, -1 none; KIND
-//              its colour: lead, rhythm, bass, drums, keys, music, all; "drums:make", "drums:42%": a drum part
-//              not made yet), separated by ";": a column each
+//              ID,PERCENT,MUTED,LABEL,LIGHTS,KIND,COLUMN each (MUTED 0 or 1; LIGHTS its lit keys, 0 or 1, -1 none;
+//              KIND its colour: lead, rhythm, bass, drums, keys, music, all; "drums:make", "drums:42%": a drum
+//              part not made yet; "stem:bass", "stem:guitar", ":wait" or ":off" after: the game's song's, its Song
+//              Stems; COLUMN its place, a page's 8 and then the next's: 0-7 the tone mixer, 8-15 the stem mixer, -1
+//              none), separated by ";": a column each
 //   ktones ROWS  its TONES' rows: ID,LABEL,VALUE each (VALUE: the tone it plays, as shown), separated by ";"
 //   kpage P    the MIXER on its page P (parts: the tone mixer; stems: the stem mixer), as the Launchkey's mixer
 //              went to it: shown if it's open (opened, it's on its screen's page: MIXER's or STEM MIXER's)
@@ -1325,7 +1327,8 @@ typedef struct {
     float value;  // percent
     int muted;
     int lights;     // its lit keys (0 to 4; the drum part's beat lights, the keys' own: 0 or 1); -1: none to light
-    char kind[12];  // lead, rhythm, bass, drums, keys, music (the game's), all (rs-keylights' sound): its colour
+    char kind[24];  // lead, rhythm, bass, drums, keys, music (the game's), all (rs-keylights' sound)...: its colour
+    int column;     // its place: a page's 8 columns, then the next page's (-1: none; -2: not said, from its kind)
 } kmix_row;
 static kmix_row g_kmix[KMIX_MOST];  // (locked) as rs-keylights sent them last
 static int g_kmix_n;
@@ -1348,7 +1351,7 @@ static int kmix_command(const char *text) {
     for (const char *at = text + 5; *at && n < KMIX_MOST;) {
         const char *end = strchr(at, ';');
         size_t length = end ? (size_t)(end - at) : strlen(at);
-        char row[96];
+        char row[128];
         if (length >= sizeof row)
             return -1;
         memcpy(row, at, length);
@@ -1356,11 +1359,17 @@ static int kmix_command(const char *text) {
         char *value = strchr(row, ','), *muted = value ? strchr(value + 1, ',') : NULL;
         char *label = muted ? strchr(muted + 1, ',') : NULL;
         char *lights = label ? strchr(label + 1, ',') : NULL, *kind = lights ? strchr(lights + 1, ',') : NULL;
+        char *column = kind ? strchr(kind + 1, ',') : NULL;
         if (muted && !label)  // (an rs-keylights from before the mutes: ID,PERCENT,LABEL)
             label = muted, muted = NULL;
         rows[n].lights = -1;
+        rows[n].column = -2;
         if (lights && kind) {
             *lights++ = 0, *kind++ = 0;
+            if (column) {
+                *column++ = 0;
+                rows[n].column = atoi(column);
+            }
             rows[n].lights = atoi(lights);
             snprintf(rows[n].kind, sizeof rows[n].kind, "%s", kind);
         }
@@ -1408,8 +1417,8 @@ static void kmixed_command(char *out, size_t size) {
     pthread_mutex_unlock(&g_lock);
 }
 
-// A row's column in the MIXER, as on the Launchkey's mixer page: the song's parts 1 to 5 (in their order; parts
-// counts them), the game's Music 6, the keys 7, all 8; -1: none (a sixth part)
+// A row's column in the MIXER, as on the Launchkey's mixer page, for an rs-keylights that doesn't say: the song's parts
+// 1 to 5 (in their order; parts counts them), the game's Music 6, the keys 7, all 8; -1: none (a sixth part)
 static int mixer_column(const kmix_row *row, int *parts) {
     if (!strcmp(row->kind, "music"))
         return 5;
@@ -1462,8 +1471,8 @@ static void make_mixer(const kmix_row *rows, int n) {
         }
         uint64_t columns = mixer ? jobject(jfind(mixer, "View.Definition"), "Buttons") : 0;  // (its rows, as now: the
         for (int i = 0, parts = 0; i < n && columns; i++) {                                // tone mixer's, both)
-            int column = mixer_column(&rows[i], &parts);
-            if (column < 0)
+            int column = rows[i].column >= -1 ? rows[i].column : mixer_column(&rows[i], &parts);
+            if (column < 0 || column >= 16)
                 continue;
             uint64_t row = jbutton(columns, rows[i].id, rows[i].label, column, NULL);
             mixer_row(row, &rows[i]);
@@ -2317,7 +2326,7 @@ static void *listen_for_commands(void *arg) {
     struct timeval wait = {0, 200000};  // (a look at whether it's stopping, this often)
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait);
     while (!g_stopping) {
-        char text[512];
+        char text[2048];  // (the MIXER's rows: a dozen, 60 bytes or so each)
         struct sockaddr_in from;
         socklen_t length = sizeof from;
         ssize_t n = recvfrom(fd, text, sizeof text - 1, 0, (struct sockaddr *)&from, &length);

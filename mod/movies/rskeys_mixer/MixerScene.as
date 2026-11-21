@@ -1,17 +1,22 @@
-// RS-Keylights' mixer, laid out as the Launchkey's mixer page: eight columns (the song's parts 1 to 5, the game's
-// Music, the Launchkey keys, all of them), each with its name, a fader and its percent, and two pads below it: on top
-// its mute (the part's colour playing, red muted; all's: the sound on or off), below its lit keys (on or off; the drum
-// part's: the beat lights), square as the Launchkey's pads. A song's drum part not made yet (its kind "drums:make"; being
-// made, "drums:42%"): its fader greyed, and its top pad makes it, as the Launchkey's. The faders are the game's own sliders (its track, fill and
-// handle, the shared library's images), turned upright, the fill in the part's colour. Its rows come from riffloop
-// (the screen's data: Buttons, a row each,
-// by SortOrder); what's done here goes back one change at a time through RskTake (the frame's), which riffloop asks
-// each frame: "ID=PERCENT", "ID=mute", "ID=lights".
+// RS-Keylights' mixer, laid out as the Launchkey's mixer: two pages of eight columns, as its knobs are, each column
+// with its name, a fader and its percent, and two pads below it, square as the Launchkey's: on top its mute (its colour
+// playing, red muted), below its lit keys (on or off; the drum part's: the beat lights). The faders are the game's own
+// sliders (its track, fill and handle, the shared library's images), turned upright, the fill in the column's colour.
 //
-// Its pages, as the Launchkey's mixer's (its buttons right of its knobs, ▲ and ▼, the page's lit): the tone mixer's
-// (these columns) and the stem mixer's (nothing on it yet); ▲ and ▼ at the panel's top right, or Page Up/Down, turn
-// them ("page=parts", "page=stems" for riffloop: the Launchkey's mixer follows), and the Launchkey's turn them too
-// (RskPage). It opens on its screen's page (MIXER's, STEM MIXER's: its data's Page, and riffloop's RskPage).
+// Its pages, as the Launchkey's mixer's (its buttons right of its knobs, ▲ and ▼, the page's lit):
+// - the tone mixer: the song's parts 1 to 5, the Launchkey keys (7), all of them (8: the loudest; its pad the sound on
+//   or off). A drum part not made yet (its kind "drums:make"; being made, "drums:42%"): its fader greyed, and its top
+//   pad makes it, as the Launchkey's.
+// - the stem mixer: the game's song's bass and guitar (2, 3: rearmed-mods' Song Stems; kind "stem:bass",
+//   "stem:guitar"; ":wait" after, dim: not the part played, its level waiting its turn; ":off", greyed: Song Stems
+//   off), and the game's Music (8).
+// ▲ and ▼ at the panel's top right (below the game's arrangement icon, which it draws over the menus), or Page Up/Down,
+// turn them ("page=parts", "page=stems" for riffloop: the Launchkey's mixer follows), and the Launchkey's turn them
+// too (RskPage). It opens on its screen's page (MIXER's, STEM MIXER's: its data's Page, and riffloop's RskPage).
+//
+// Its rows come from riffloop (the screen's data: Buttons, a row each, its column its SortOrder: 0-7 the tone mixer's,
+// 8-15 the stem mixer's); what's done here goes back one change at a time through RskTake (the frame's), which
+// riffloop asks each frame: "ID=PERCENT", "ID=mute", "ID=lights", "page=stems".
 //
 // Keys: Left/Right a column, Up/Down its fader 5%, Return its top pad, Space its bottom pad (riffloop gives them, RskKey:
 // the game's menus keep its keys from their movies). The mouse: a fader dragged, a pad clicked (the game keeps the
@@ -42,7 +47,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
    static var CAP_SCALE = 100;
    static var HELP_Y = 572;
    static var PAGE_X = 1184;
-   static var PAGE_Y = 38;
+   static var PAGE_Y = 106;
    static var PAGE_SIZE = 36;
    static var PAGE_GAP = 42;
    static var STEP_KEY = 5;
@@ -54,6 +59,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
    static var FOCUS_CLR = 2483199;
    var mCols;
    var mFocus;
+   var mFocusOf;
    var mDrag;
    var mChanges;
    var mActive;
@@ -68,6 +74,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       this.mCols = new Array();
       this.mChanges = new Array();
       this.mFocus = 0;
+      this.mFocusOf = {parts:0,stems:COLUMNS};
       this.mDrag = -1;
       this.mActive = false;
       this.mPointerX = -1;
@@ -92,6 +99,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       super.Init(dataObj);
       this.mPage = this.mDataObj.Page == "stems" ? "stems" : "parts";
       this.ReadRows(true);
+      this.mFocus = this.FirstColumn(this.Base());
       this.DrawAll();
       var self = this;
       this.onEnterFrame = function()
@@ -104,6 +112,10 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
    {
       super.Update(dataObj);
       this.ReadRows(false);
+      if(this.mCols[this.mFocus] == undefined)
+      {
+         this.mFocus = this.FirstColumn(this.Base());
+      }
       this.DrawAll();
    }
    function TransitionIn(thisObj, onComplete)
@@ -142,7 +154,23 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       var title = {font:rs.common.Prefs.$HEADLINE_FONT,size:30,color:rs.common.Prefs.WHITE_CLR};
       var help = {font:rs.common.Prefs.$BODY_FONT,size:16,color:rs.common.Prefs.GREY_CLR_HILITE};
       this.mTitles = {parts:this.CreateTextField("titleTF",this.getNextHighestDepth(),{_x:LEFT,_y:40,text:"RS-KEYLIGHTS MIXER",textFilter:"bigDropShadow",format:title}),stems:this.CreateTextField("stemsTitleTF",this.getNextHighestDepth(),{_x:LEFT,_y:40,text:"RS-KEYLIGHTS STEM MIXER",textFilter:"bigDropShadow",format:title})};
-      this.mHelps = {parts:this.CreateTextField("helpTF",this.getNextHighestDepth(),{_x:LEFT,_y:HELP_Y,textFilter:"smallDropShadow",text:"LEFT/RIGHT: COLUMN    UP/DOWN: LEVEL    RETURN: TOP PAD    SPACE: BOTTOM PAD    PAGE UP/DOWN: PAGE    MOUSE: DRAG, CLICK",format:help}),stems:this.CreateTextField("stemsHelpTF",this.getNextHighestDepth(),{_x:LEFT,_y:HELP_Y,textFilter:"smallDropShadow",text:"PAGE UP/DOWN: PAGE    MOUSE: CLICK",format:help})};
+      this.mHelps = {parts:this.CreateTextField("helpTF",this.getNextHighestDepth(),{_x:LEFT,_y:HELP_Y,textFilter:"smallDropShadow",text:"LEFT/RIGHT: COLUMN    UP/DOWN: LEVEL    RETURN: TOP PAD    SPACE: BOTTOM PAD    PAGE UP/DOWN: PAGE    MOUSE: DRAG, CLICK",format:help}),stems:this.CreateTextField("stemsHelpTF",this.getNextHighestDepth(),{_x:LEFT,_y:HELP_Y,textFilter:"smallDropShadow",text:"LEFT/RIGHT: COLUMN    UP/DOWN: LEVEL    RETURN: MUTE    PAGE UP/DOWN: PAGE    MOUSE: DRAG, CLICK",format:help})};
+   }
+   // The page's first column (Base(): its first's number)
+   function Base()
+   {
+      return this.mPage == "stems" ? COLUMNS : 0;
+   }
+   function FirstColumn(base)
+   {
+      for(var i = base; i < base + COLUMNS; i++)
+      {
+         if(this.mCols[i] != undefined)
+         {
+            return i;
+         }
+      }
+      return base;
    }
    // The rows into columns, by their SortOrder (first: everything; later: what riffloop says now, but not a column's
    // value, mute or lit keys changed here a moment ago, which riffloop's rows are still behind)
@@ -154,7 +182,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       {
          var r = rows[id];
          var i = Number(r.SortOrder);
-         if(isNaN(i) || i < 0 || i >= COLUMNS)
+         if(isNaN(i) || i < 0 || i >= 2 * COLUMNS)
          {
             continue;
          }
@@ -168,6 +196,13 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
          c.label = r.Label;
          var kind = r.Kind == undefined ? "" : String(r.Kind);
          c.making = kind.indexOf("drums:") == 0 ? kind.substr(6) : "";
+         c.state = "";
+         if(kind.indexOf("stem:") == 0)  // (the game's song's: "stem:PART", ":wait" or ":off" after)
+         {
+            var words = kind.split(":");
+            kind = words[1];
+            c.state = words.length > 2 ? words[2] : "";
+         }
          c.kind = c.making == "" ? kind : "drums";
          if(c.making == "make" && c.heldMake > 0 && now - c.heldMake < 3000)  // (pressed: being made)
          {
@@ -188,7 +223,12 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       }
       this.AllValue();
    }
-   // All's fader: the loudest of the parts' (moving it moves them all as much)
+   // A column that can't be moved or muted (yet): a drum part not made, the game's song's parts without Song Stems
+   function Locked(c)
+   {
+      return c.making != "" || c.state == "off";
+   }
+   // All's fader (the tone mixer's): the loudest of the parts' (moving it moves them all as much)
    function AllValue()
    {
       var most = 0;
@@ -196,7 +236,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       for(var i = 0; i < COLUMNS; i++)
       {
          c = this.mCols[i];
-         if(c != undefined && c.kind != "all" && c.kind != "music" && c.making == "" && c.value > most)
+         if(c != undefined && c.kind != "all" && c.kind != "music" && !this.Locked(c) && c.value > most)
          {
             most = c.value;
          }
@@ -212,7 +252,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
    }
    function KindColour(kind)
    {
-      if(kind == "lead")
+      if(kind == "lead" || kind == "guitar")
       {
          return 16734720;
       }
@@ -237,6 +277,14 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
          return 51400;
       }
       return 16777215;
+   }
+   // A colour dimmed (most of the way to the dark pads'): a part waiting its turn
+   function Dim(colour)
+   {
+      var r = (colour >> 16 & 255) * 0.4 + (OFF_CLR >> 16 & 255) * 0.6;
+      var g = (colour >> 8 & 255) * 0.4 + (OFF_CLR >> 8 & 255) * 0.6;
+      var b = (colour & 255) * 0.4 + (OFF_CLR & 255) * 0.6;
+      return Math.round(r) << 16 | Math.round(g) << 8 | Math.round(b);
    }
    function Rect(mc, x, y, w, h, colour, alpha)
    {
@@ -272,10 +320,10 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
    }
    function DrawAll()
    {
-      var parts = this.mPage == "parts";
-      for(var i = 0; i < COLUMNS; i++)
+      var base = this.Base();
+      for(var i = 0; i < 2 * COLUMNS; i++)
       {
-         if(parts)
+         if(i >= base && i < base + COLUMNS)
          {
             this.DrawColumn(i);
          }
@@ -285,18 +333,36 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
             this["fader" + i]._visible = false;
          }
       }
+      var parts = this.mPage == "parts";
       this.mTitles.parts._visible = parts;
       this.mTitles.stems._visible = !parts;
       this.mHelps.parts._visible = parts;
       this.mHelps.stems._visible = !parts;
-      var note = this["stemsMC"];
+      this.DrawNote();
+      this.DrawPages();
+   }
+   // The stem mixer's word on its game's song's parts, in its empty middle: Song Stems off, or none of them
+   function DrawNote()
+   {
+      var note = this["noteMC"];
       if(note == undefined)
       {
-         note = this.createEmptyMovieClip("stemsMC",this.getNextHighestDepth());
-         this.Text(note,"noteTF",40,300,1200,"THE SONG'S STEMS: NOTHING HERE YET",22,rs.common.Prefs.GREY_CLR_HILITE);
+         note = this.createEmptyMovieClip("noteMC",this.getNextHighestDepth());
       }
-      note._visible = !parts;
-      this.DrawPages();
+      var off = false;
+      var any = false;
+      for(var i = COLUMNS; i < 2 * COLUMNS; i++)
+      {
+         var c = this.mCols[i];
+         if(c != undefined && c.kind != "music")
+         {
+            any = true;
+            off = off || c.state == "off";
+         }
+      }
+      var text = off ? "SONG STEMS IS OFF: TURN IT ON IN THE MODS" : (any ? "" : "THE GAME'S SONG'S PARTS NEED REARMED-MODS");
+      this.Text(note,"noteTF",LEFT + 3 * STEP,TOP + HEIGHT / 2 - 14,4 * STEP,text,20,rs.common.Prefs.GREY_CLR_HILITE);
+      note._visible = this.mPage == "stems";
    }
    // The page buttons, as the Launchkey's (right of its knobs): ▲ the tone mixer, ▼ the stem mixer, the page's lit
    function DrawPages()
@@ -325,15 +391,18 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       mc.lineTo(cx - 9,cy - tip * 0.7);
       mc.endFill();
    }
-   // To a page (by its buttons, Page Up/Down: for riffloop too; by the Launchkey's, RskPage: not)
+   // To a page (by its buttons, Page Up/Down: for riffloop too; by the Launchkey's, RskPage: not), on the column it
+   // was on last
    function SetPage(page, say)
    {
       if(page != "parts" && page != "stems" || page == this.mPage)
       {
          return undefined;
       }
+      this.mFocusOf[this.mPage] = this.mFocus;
       this.mPage = page;
       this.mDrag = -1;
+      this.mFocus = this.mCols[this.mFocusOf[page]] != undefined ? this.mFocusOf[page] : this.FirstColumn(this.Base());
       if(say)
       {
          this.Say("page=" + page);
@@ -381,7 +450,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       }
       f = this.createEmptyMovieClip("fader" + i,this.getNextHighestDepth());
       f._rotation = -90;
-      f._x = LEFT + i * STEP + STEP / 2 - TRACK_W / 2;
+      f._x = LEFT + i % COLUMNS * STEP + STEP / 2 - TRACK_W / 2;
       f._y = TOP + HEIGHT;
       var track = f.createEmptyMovieClip("track",1);
       track.attachBitmap(flash.display.BitmapData.loadBitmap("SliderTrack.png"),1);
@@ -408,7 +477,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       }
       mc.clear();
       mc._visible = true;
-      var x = LEFT + i * STEP;
+      var x = LEFT + i % COLUMNS * STEP;
       var cx = x + STEP / 2;
       var f = this["fader" + i];
       if(c == undefined)
@@ -423,19 +492,20 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
          }
          return undefined;
       }
-      var colour = this.KindColour(c.kind);
+      var waiting = c.state == "wait";
+      var colour = waiting ? this.Dim(this.KindColour(c.kind)) : this.KindColour(c.kind);
       if(i == this.mFocus)
       {
          mc.lineStyle(3,FOCUS_CLR,100);
          this.Round(mc,x + 8,LABEL_Y - 6,STEP - 16,PAD_TOP + PAD_GAP + PAD + 10 - (LABEL_Y - 6),12,0,0);
          mc.lineStyle(undefined);
       }
-      var unmade = c.making != "";
-      var level = unmade ? 0 : Math.max(0,Math.min(100,c.value));
+      var locked = this.Locked(c);
+      var level = locked ? 0 : Math.max(0,Math.min(100,c.value));
       f = this.Fader(i);
       f._visible = true;
-      f._alpha = unmade ? 40 : 100;
-      f.cap._visible = !unmade;
+      f._alpha = locked ? 40 : 100;
+      f.cap._visible = !locked;
       if(f.ok)
       {
          var along = HEIGHT * level / 100;
@@ -459,19 +529,27 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
          this.Rect(mc,cx - 5,y,10,TOP + HEIGHT - y,colour,c.muted ? 30 : 90);
          this.Rect(mc,cx - 30,y - 8,60,16,16777215,100);
       }
-      this.Text(mc,"labelTF",x,LABEL_Y,STEP,c.label,22,c.muted || unmade ? rs.common.Prefs.GREY_CLR : colour,rs.common.Prefs.$HEADLINE_FONT);
-      if(unmade)
+      this.Text(mc,"labelTF",x,LABEL_Y,STEP,c.label,22,c.muted || locked ? rs.common.Prefs.GREY_CLR : colour,rs.common.Prefs.$HEADLINE_FONT);
+      if(c.making != "")
       {
          this.Text(mc,"valueTF",x,TOP + HEIGHT + 14,STEP,c.making == "make" ? "NOT MADE" : "MAKING",20,rs.common.Prefs.GREY_CLR_HILITE);
       }
+      else if(locked)
+      {
+         this.Text(mc,"valueTF",x,TOP + HEIGHT + 14,STEP,"OFF",20,rs.common.Prefs.GREY_CLR_HILITE);
+      }
       else
       {
-         this.Text(mc,"valueTF",x,TOP + HEIGHT + 14,STEP,Math.round(level) + "%",20,rs.common.Prefs.WHITE_CLR);
+         this.Text(mc,"valueTF",x,TOP + HEIGHT + 14,STEP,Math.round(level) + "%",20,waiting ? rs.common.Prefs.GREY_CLR_HILITE : rs.common.Prefs.WHITE_CLR);
       }
       var px = cx - PAD / 2;
-      if(unmade)
+      if(c.making != "")
       {
          this.Pad(mc,"topTF",px,PAD_TOP,c.making == "make",colour,c.making == "make" ? "MAKE" : c.making);
+      }
+      else if(locked)
+      {
+         this.Pad(mc,"topTF",px,PAD_TOP,false,colour,"OFF");
       }
       else if(c.kind == "music")
       {
@@ -483,7 +561,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       }
       else
       {
-         this.Pad(mc,"topTF",px,PAD_TOP,true,c.muted ? MUTED_CLR : colour,c.muted ? "MUTED" : "ON");
+         this.Pad(mc,"topTF",px,PAD_TOP,true,c.muted ? (waiting ? this.Dim(MUTED_CLR) : MUTED_CLR) : colour,c.muted ? "MUTED" : "ON");
       }
       if(c.lights < 0)
       {
@@ -520,7 +598,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
    function SetValue(i, value)
    {
       var c = this.mCols[i];
-      if(c == undefined)
+      if(c == undefined || this.Locked(c))
       {
          return undefined;
       }
@@ -534,17 +612,13 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
          for(var k = 0; k < COLUMNS; k++)
          {
             p = this.mCols[k];
-            if(p != undefined && p.kind != "all" && p.kind != "music" && p.making == "" && d != 0)
+            if(p != undefined && p.kind != "all" && p.kind != "music" && !this.Locked(p) && d != 0)
             {
                p.value = Math.max(0,Math.min(100,p.value + d));
                p.held = now;
                this.Say(p.id + "=" + Math.round(p.value),p.id);
             }
          }
-      }
-      else if(c.making != "")
-      {
-         return undefined;
       }
       else if(value != c.value)
       {
@@ -558,7 +632,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
    function TopPad(i)
    {
       var c = this.mCols[i];
-      if(c == undefined || c.kind == "music")
+      if(c == undefined || c.kind == "music" || c.state == "off")
       {
          return undefined;
       }
@@ -592,7 +666,8 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
    }
    function Focus(i)
    {
-      if(i < 0 || i >= COLUMNS || this.mCols[i] == undefined || i == this.mFocus)
+      var base = this.Base();
+      if(i < base || i >= base + COLUMNS || this.mCols[i] == undefined || i == this.mFocus)
       {
          return undefined;
       }
@@ -608,19 +683,15 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
          return undefined;
       }
       var c = this.mCols[this.mFocus];
+      var base = this.Base();
       if(code == 33 || code == 34)
       {
          this.SetPage(code == 33 ? "parts" : "stems",true);
-         return undefined;
       }
-      if(this.mPage != "parts")
-      {
-         return undefined;
-      }
-      if(code == 37)
+      else if(code == 37)
       {
          var i = this.mFocus - 1;
-         while(i >= 0 && this.mCols[i] == undefined)
+         while(i >= base && this.mCols[i] == undefined)
          {
             i--;
          }
@@ -629,7 +700,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
       else if(code == 39)
       {
          var j = this.mFocus + 1;
-         while(j < COLUMNS && this.mCols[j] == undefined)
+         while(j < base + COLUMNS && this.mCols[j] == undefined)
          {
             j++;
          }
@@ -652,7 +723,7 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
          this.BottomPad(this.mFocus);
       }
    }
-   // The mouse's button (riffloop's): down on a fader, dragged; on a pad, pressed
+   // The mouse's button (riffloop's): down on a page button, its page; on a fader, dragged; on a pad, pressed
    function Mouse(down)
    {
       if(!this.mActive)
@@ -671,18 +742,15 @@ class rs.views.optionsmenu.controls.MixerScene extends rs.controls.BaseControl i
          this.SetPage(my < PAGE_Y + PAGE_GAP ? "parts" : "stems",true);
          return undefined;
       }
-      if(this.mPage != "parts")
-      {
-         return undefined;
-      }
-      var i = Math.floor((mx - LEFT) / STEP);
-      if(i < 0 || i >= COLUMNS || this.mCols[i] == undefined)
+      var at = Math.floor((mx - LEFT) / STEP);
+      var i = this.Base() + at;
+      if(at < 0 || at >= COLUMNS || this.mCols[i] == undefined)
       {
          return undefined;
       }
       this.Focus(i);
-      var cx = LEFT + i * STEP + STEP / 2;
-      if(my >= TOP - 24 && my <= TOP + HEIGHT + 24 && Math.abs(mx - cx) <= 32 && this.mCols[i].making == "")
+      var cx = LEFT + at * STEP + STEP / 2;
+      if(my >= TOP - 24 && my <= TOP + HEIGHT + 24 && Math.abs(mx - cx) <= 32 && !this.Locked(this.mCols[i]))
       {
          this.mDrag = i;
          this.SetValue(i,100 * (TOP + HEIGHT - my) / HEIGHT);
