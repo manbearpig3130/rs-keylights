@@ -448,6 +448,13 @@ int main(int argc, char **argv) {
     send_command("kmix a0,63.5,0,Lead,2,lead;drums,90,0,Drums,1,drums;music,80,0,Music,-1,music;all,63.5,1,All,-1,all",
                  reply, sizeof reply);
     check(!strncmp(reply, "riffloop hook=", 14), "kmix with lit keys and kinds (the new mixer's): taken");
+    send_command("kmix a0,63.5,0,LEAD,1,lead,0;a1,64,0,RHYTHM,0,rhythm,1;a2,64,0,BASS,0,bass,2;drums,70,0,DRUMS,1,drums,3;"
+                 "keys,80,0,KEYS,1,keys,6;all,80,0,ALL,-1,all,7;pdrums,100,0,DRUMS,-1,stem:drums,8;"
+                 "pbass,100,0,BASS,-1,stem:bass,9;pguitar,100,0,GUITAR,-1,stem:guitar,10;"
+                 "pvocals,100,0,VOCALS,-1,stem:vocals,11;ppiano,100,0,KEYS,-1,stem:keys,12;"
+                 "pother,100,0,OTHER,-1,stem:other,13;music,80,0,MUSIC,-1,music,14;smaster,100,0,MASTER,-1,all,15",
+                 reply, sizeof reply);
+    check(!strncmp(reply, "riffloop hook=", 14), "kmix with both pages' columns, a split song's parts too: taken");
     send_command("kmix a0,63.5,Lead", reply, sizeof reply);
     check(!strncmp(reply, "riffloop hook=", 14), "kmix without its mute (an rs-keylights from before them): taken");
     send_command("kmix a0", reply, sizeof reply);

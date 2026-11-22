@@ -1321,7 +1321,8 @@ static void songs_command(const char *text, char *out, size_t size) {
 #define LIST_CLASS 0x10187c0e0          // MenuButtonsList's vtable (our screens': no game menu uses it)
 #define UI_SERVICE 0x28                 // the UI's service: ui_manager+0x28 (ui_service_of)
 #define UI_FIND_CONTROLLER 0x100303d90  // (service, gstr *alias) -> the live menu of that alias, or 0
-#define KMIX_MOST 12
+#define KMIX_MOST 20  // (both pages' 16 columns, with room: the parts' 6 arrangements, drums, keys and ALL; the stem
+// page's 6 song parts, Music and MASTER, 17 at most)
 typedef struct {
     char id[16], label[40];
     float value;  // percent
@@ -2457,7 +2458,7 @@ static void *listen_for_commands(void *arg) {
     struct timeval wait = {0, 200000};  // (a look at whether it's stopping, this often)
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait);
     while (!g_stopping) {
-        char text[2048];  // (the MIXER's rows: a dozen, 60 bytes or so each)
+        char text[4096];  // (the MIXER's rows: 17 at most, 60 bytes or so each)
         struct sockaddr_in from;
         socklen_t length = sizeof from;
         ssize_t n = recvfrom(fd, text, sizeof text - 1, 0, (struct sockaddr *)&from, &length);
