@@ -25,8 +25,9 @@ static struct {
     post_fn post;
 } g_hooks[8];
 static int g_count, g_failed;
-static const char *g_points[] = {"rr_loop_range", "game_frame", "rr_speed_ratio", NULL};  // (this "build"'s)
-static uint64_t g_addresses[] = {0x1004341a0, 0x10017a020, 0x1002ddd70};  // (the same points' addresses)
+static const char *g_points[] = {"rr_loop_range", "game_frame", "rr_speed_ratio", "ak_src_submit", NULL};  // (this
+// "build"'s)
+static uint64_t g_addresses[] = {0x1004341a0, 0x10017a020, 0x1002ddd70, 0x100b0e6a0};  // (the same points' addresses)
 uint64_t rc_slide;  // (the runtime's: the image's addresses to the host's; set so the image's globals are g_globals)
 static uintptr_t g_globals[0x10000];  // the image's globals from 0x1018e0000: the game's (its data, +0x28, its
 #define GAME_GLOBAL (g_globals[0x2410 / 8])  // settings, +0x20), the UI's (the screen it's on, +0x48, and the
@@ -166,6 +167,20 @@ static void frame(void) {
     g_hooks[hook("game_frame")].pre(&c, NULL);
 }
 
+// A Wwise source's decoded block handed on (ak_src_submit): the source, the samples (in place), frames, rate, mask
+static void submit(unsigned char *src, int16_t *pcm, uint32_t frames, uint32_t rate, uint32_t mask) {
+    regs c = {0};
+    c.r[7] = (uintptr_t)src, c.r[6] = (uintptr_t)pcm, c.r[2] = frames, c.r[1] = rate, c.r[8] = mask;
+    g_hooks[hook("ak_src_submit")].pre(&c, NULL);
+}
+
+static int all_are(const int16_t *pcm, int frames, int16_t left, int16_t right) {
+    for (int f = 0; f < frames; f++)
+        if (pcm[2 * f] != left || pcm[2 * f + 1] != right)
+            return 0;
+    return 1;
+}
+
 // The game on a screen: its name inside the screen (short), or pointed to
 static void on_screen(const char *name) {
     static char outside[64];
@@ -243,7 +258,7 @@ int main(int argc, char **argv) {
 
     check(hook("rr_speed_ratio") >= 0 && hook("game_frame") >= 0, "it hooks Riff Repeater's speed and the frames");
     send_command("status", reply, sizeof reply);
-    check(!strcmp(reply, "riffloop hook=1 riff=0 loop=- ctl=0 phrases=- speed=-1 accel=-1 passes=-1 screen=- keys=0 music=-"), reply);
+    check(!strcmp(reply, "riffloop hook=1 riff=0 loop=- ctl=0 phrases=- speed=-1 accel=-1 passes=-1 screen=- keys=0 music=- parts=0:0"), reply);
     send_command("time", reply, sizeof reply);
     check(!strcmp(reply, "time t=- screen=- arr=-"), reply);
     send_command("status", reply, sizeof reply);  // (asked for: its speed and music read on the next frame)
@@ -271,7 +286,7 @@ int main(int argc, char **argv) {
     check(g_picks == 2, "picked once, as it's made");
     send_command("status", reply, sizeof reply);
     check(!strcmp(reply, "riffloop hook=1 riff=1 loop=42.500,75.500 ctl=1 t=50.000 from=riff phrases=5-9 speed=70 accel=0 "
-                         "passes=-1 screen=LearnASong_Game keys=0 music=-"), reply);
+                         "passes=-1 screen=LearnASong_Game keys=0 music=- parts=0:0"), reply);
     send_command("time", reply, sizeof reply);
     check(!strcmp(reply, "time t=50.0000 screen=LearnASong_Game arr=-"), reply);  // (just the time: following it closely)
 
@@ -701,6 +716,72 @@ int main(int argc, char **argv) {
     check(!strncmp(reply, "riffloop error", 14), "no music volume past 100");
     send_command("music -1", reply, sizeof reply);
     check(!strncmp(reply, "riffloop error", 14), "or below 0");
+
+    // The song's parts (kparts, kgains): two, mixed into the song's own blocks at their weights
+    char parts_path[] = "/tmp/riffloop-parts-XXXXXX";
+    int parts_fd = mkstemp(parts_path);
+    uint32_t head[16] = {0};
+    memcpy(head, "RSKPARTS", 8);
+    head[2] = 1, head[3] = 4242, head[4] = 48000, head[5] = 2, head[6] = 1000, head[7] = 2;  // (version, file ID, rate,
+    static int16_t samples[1000 * 2 * 2];                                                   // channels, frames, parts)
+    for (int f = 0; f < 1000; f++)
+        samples[4 * f] = 100, samples[4 * f + 1] = -100, samples[4 * f + 2] = 1000, samples[4 * f + 3] = 2000;
+    check(write(parts_fd, head, sizeof head) == (ssize_t)sizeof head &&
+          write(parts_fd, samples, sizeof samples) == (ssize_t)sizeof samples, "(a parts file)");
+    close(parts_fd);
+    static unsigned char info[16], item[0xb0], source[0x40];
+    *(uint32_t *)(info + 4) = 4242;
+    *(uintptr_t *)(item + 0xa8) = (uintptr_t)info;
+    *(uintptr_t *)(source + 0x18) = (uintptr_t)item;
+    *(uint32_t *)(source + 0x28) = 500;  // (where its block is)
+    int16_t pcm[2 * 100];
+    for (int i = 0; i < 200; i++)
+        pcm[i] = 10000;
+    submit(source, pcm, 100, 48000, 3);
+    check(all_are(pcm, 100, 10000, 10000), "no parts: the song as it is");
+    char command_text[600];
+    snprintf(command_text, sizeof command_text, "kparts %s", parts_path);
+    send_command(command_text, reply, sizeof reply);
+    check(strstr(reply, " parts=4242:0") != NULL, "the parts mapped, said");
+    submit(source, pcm, 100, 48000, 3);
+    check(all_are(pcm, 100, 10000, 10000) && strstr((send_command("status", reply, sizeof reply), reply), " parts=4242:1"),
+          "no weights yet: the song as it is (a block of it seen)");
+    send_command("kgains 0.5 1 -0.5", reply, sizeof reply);
+    for (int block = 0; block < 30; block++) {  // (moving to them over 50 ms: 2400 frames)
+        for (int i = 0; i < 200; i++)
+            pcm[i] = 10000;
+        submit(source, pcm, 100, 48000, 3);
+        if (block == 0)
+            check(pcm[0] > 9990 && pcm[0] < 10000 && pcm[198] < pcm[0], "a change of weights: moving, not at once");
+    }
+    check(all_are(pcm, 100, 4600, 3900), "then mixed: the song at its weight, each part at its own");
+    send_command("kgains 4 0 0", reply, sizeof reply);
+    for (int block = 0; block < 80; block++) {
+        for (int i = 0; i < 200; i++)
+            pcm[i] = 10000;
+        submit(source, pcm, 100, 48000, 3);
+    }
+    check(all_are(pcm, 100, 32767, 32767), "clipped to 16 bits");
+    for (int i = 0; i < 200; i++)
+        pcm[i] = 7;
+    *(uint32_t *)(info + 4) = 4343;
+    submit(source, pcm, 100, 48000, 3);
+    check(all_are(pcm, 100, 7, 7), "another file's blocks: as they are");
+    *(uint32_t *)(info + 4) = 4242;
+    submit(source, pcm, 100, 44100, 3);
+    check(all_are(pcm, 100, 7, 7), "another rate: as it is");
+    *(uint32_t *)(source + 0x28) = 950;
+    submit(source, pcm, 100, 48000, 3);
+    check(all_are(pcm, 100, 7, 7), "past the parts' end: as it is");
+    *(uint32_t *)(source + 0x28) = 500;
+    send_command("kgains 1", reply, sizeof reply);  // (the song as it is: each part at 0)
+    send_command("kparts /nowhere/at/all", reply, sizeof reply);
+    check(!strncmp(reply, "riffloop error", 14), "a file that isn't there: an error (the one mapped kept)");
+    send_command("kparts off", reply, sizeof reply);
+    check(strstr(reply, " parts=0:0") != NULL, "none: said");
+    submit(source, pcm, 100, 48000, 3);
+    check(all_are(pcm, 100, 7, 7), "and the song as it is");
+    unlink(parts_path);
 
     send_command("dance", reply, sizeof reply);
     check(!strncmp(reply, "riffloop error", 14), "so is what isn't a command");

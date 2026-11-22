@@ -45,6 +45,12 @@
 //              pressed for a frame, then let go; KEYS_WAITING at most waiting)
 //   music V    the game's Music volume (its mixer's: the song), V from 0 to 100, at once: the mixer's own setting,
 //              as its menu sets it (the menu, open, moves its slider; kept with the profile)
+//   kparts PATH  the song's parts from rs-keylights (its stems, split there: BS-RoFormer SW or Demucs) mixed into the
+//              game's own song as it plays, each at a level of its own: PATH their file (rs-keylights writes it, its
+//              layout at "The song's parts" below), mapped; "kparts off": none
+//   kgains S W1 ... WN  the weights they're mixed at: the song's (S), then each part's in the file's order (rs-keylights'
+//              stem mixer's: other, the song less the parts, at the song's level, each part at its own less that);
+//              the mix moves to them over PARTS_RAMP seconds
 //   status     nothing changed
 //   time       just where the song is (asked many times a second, following it closely: nothing else done or
 //              read), and its arrangement playing (its .sng's name): "time t=13.2040 screen=LearnASong_Game
@@ -74,7 +80,7 @@
 //              hex: "peek 00ff..." ("peek error": not there)
 // Each is answered, to the sender, with the state: "riffloop hook=1 riff=1 loop=12.500,20.250 ctl=1 t=13.204
 // phrases=5-6 ... screen=LearnASong_Game", hook=0 meaning the game hasn't the hook points it needs (not an RS
-// Re-ARMed with mods), speed Riff Repeater's as the game has it (whoever set it; -1: not known), riff whether the range is phrases of its own now (phrases: which, from 1), loop "-" without a
+// Re-ARMed with mods), parts the song's parts' file ID mapped (0: none) and the blocks of it mixed so far, speed Riff Repeater's as the game has it (whoever set it; -1: not known), riff whether the range is phrases of its own now (phrases: which, from 1), loop "-" without a
 // range, t where the song is (ctl=0: no song seen yet; from: Riff Repeater's controller, or one found in the game's
 // memory outside it), and screen the game's screen ("-": none yet): a song playing,
 // "..._Game" (LearnASong_Game, NonStopPlay_Game...), paused, "..._Pause"; keys how many keys are waiting to be
@@ -84,16 +90,19 @@
 #include <ctype.h>
 #include <math.h>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
@@ -144,6 +153,8 @@
 #define RIFF_WAIT 30     // frames a riff command waits for the range to be made (the song not known yet: it opens anyway)
 #define INPUT_SINK 0x100ba1190  // (code: KEY_DOWN or KEY_UP, the macOS key code, its character): a key, as typed
 #define FRONTEND_OPEN_FILE 0x1003c7810  // (DataStream **out, const char *path) -> out: a game file, through its VFS
+#define AK_SRC_SUBMIT 0x100b0e6a0  // (source, int16 *samples, uint16 frames, uint32 rate, uint32 channel mask, state):
+// a Wwise source's decoded block, to the mixer (on the audio thread); RS Re-ARMed 1.12 and later
 #define MOVIE_DIR "rs-keylights"  // in the game folder: our menus' movies, opened for gfxassets/views/<name>.gfx
 #define KEY_DOWN 1
 #define KEY_UP 2
@@ -172,7 +183,7 @@ enum { ESCAPE = 5 };
 typedef struct {
     uint64_t r[16];
 } guest_regs;
-enum { RDX = 2, RBX = 3, RSP = 4, RSI = 6, RDI = 7 };
+enum { RCX = 1, RDX = 2, RBX = 3, RSP = 4, RSI = 6, RDI = 7, R8 = 8 };
 typedef int (*pre_fn)(void *c, void *user);
 typedef void (*post_fn)(void *c, void *user);
 typedef int (*hook_add_name_fn)(const char *name, pre_fn pre, post_fn post, void *user);
@@ -1965,6 +1976,178 @@ static int frame_pre(void *c, void *user) {
     return 0;
 }
 
+// ------------------------------------------------------------------------------------------------
+// The song's parts (kparts, kgains): a song rs-keylights has split into its parts (drums, bass, guitar, vocals,
+// keys) mixed into the game's own song as it plays, each at a level of its own, so its stem mixer (the Launchkey's,
+// rs-keylights' page, our MIXER's stem page) works on the game's song as it does on its own. Every block a Wwise
+// source decodes passes ak_src_submit with the source (its file's ID and the block's position in it); a block of the
+// song's file whose stretch the parts' file has is mixed there, before the game's speed change and mixer (so Riff
+// Repeater, its rewinds and the volume sliders work on the result, as with rearmed-mods' Song Stems): the song at
+// its weight plus each part at its own, the weights moving to new ones over PARTS_RAMP seconds, sample by sample.
+// The parts are the song's own frames (rs-keylights decodes the song as the game does: frame N of the file is frame
+// N of the song), so a block's mixed at its position, without searching. The audio thread takes no lock: the map's
+// swapped whole (the one before kept mapped till the next swap: a block on it has long finished), the weights are
+// floats it reads as they are.
+//
+// The file (rs-keylights' gameparts.py): "RSKPARTS", then u32s: version (1), the song's .wem's file ID, its rate, its
+// channels (1 or 2), its frames, the parts (1 to PARTS_MOST); their names from offset 32 (NUL-padded, 4 bytes each:
+// for the logs); then from offset 64 the samples, int16, a frame at a time: each part's channels in turn.
+#define PARTS_MOST 6
+#define PARTS_HEADER 64
+#define PARTS_RAMP 0.05f  // seconds a weight takes to move all the way (a mute: a click-free 50 ms fade)
+#define AK_SRC_PBI 0x18           // (the macOS game's: the source's playback item, its source info at +0xa8, its file
+#define AK_PBI_SRC_INFO 0xa8      // ID at +4; the block's position, in frames, at +0x28; the runtime's own names
+#define AK_SRC_INFO_FILE_ID 0x4   // for them, rc_off, when it has them)
+#define AK_SRC_POSITION 0x28
+
+typedef struct {
+    void *base;
+    size_t size;
+    uint32_t id, rate, channels, frames, count;
+} parts_map;
+static _Atomic(parts_map *) g_parts;  // what the audio thread mixes from (NULL: nothing)
+static parts_map *g_parts_old;        // (the one before: unmapped as the next is swapped in)
+static _Atomic float g_parts_target[PARTS_MOST + 1];  // the weights: the song's, then each part's
+static _Atomic int g_parts_new;       // a map just swapped in: its first block starts at the weights, not ramping
+static _Atomic unsigned g_parts_mixed;  // blocks mixed (for rs-keylights' state: it works)
+static float g_parts_gain[PARTS_MOST + 1];  // (the audio thread's) the weights where they are
+static int64_t g_off_pbi = AK_SRC_PBI, g_off_info = AK_PBI_SRC_INFO, g_off_id = AK_SRC_INFO_FILE_ID,
+               g_off_pos = AK_SRC_POSITION;
+
+static uint32_t source_file(const uint8_t *src) {
+    const uint8_t *pbi = *(const uint8_t *const *)(src + g_off_pbi);
+    if (!pbi)
+        return 0;
+    const uint8_t *info = *(const uint8_t *const *)(pbi + g_off_info);
+    return info ? *(const uint32_t *)(info + g_off_id) : 0;
+}
+
+// A block mixed: the song (in place) at its weight, plus each part at its own, the weights moving to their targets
+// (step: how far a frame), clipped to 16 bits
+static void parts_mix(int16_t *pcm, const int16_t *parts, uint32_t frames, uint32_t channels, uint32_t count,
+                      float *gain, const float *target, float step) {
+    for (uint32_t f = 0; f < frames; f++) {
+        for (uint32_t i = 0; i <= count; i++) {
+            float d = target[i] - gain[i];
+            gain[i] += d > step ? step : d < -step ? -step : d;
+        }
+        const int16_t *frame = parts + (size_t)f * count * channels;
+        for (uint32_t ch = 0; ch < channels; ch++) {
+            float x = gain[0] * (float)pcm[(size_t)f * channels + ch];
+            for (uint32_t i = 0; i < count; i++)
+                x += gain[i + 1] * (float)frame[i * channels + ch];
+            long v = lrintf(x);
+            pcm[(size_t)f * channels + ch] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+        }
+    }
+}
+
+static int submit_pre(void *c, void *user) {
+    (void)user;
+    parts_map *m = atomic_load_explicit(&g_parts, memory_order_acquire);
+    if (!m)
+        return 0;
+    guest_regs *g = c;
+    const uint8_t *src = (const uint8_t *)(uintptr_t)g->r[RDI];
+    int16_t *pcm = (int16_t *)(uintptr_t)g->r[RSI];
+    uint32_t frames = (uint32_t)g->r[RDX] & 0xffff, rate = (uint32_t)g->r[RCX], mask = (uint32_t)g->r[R8];
+    if (!src || !pcm || !frames || rate != m->rate || (uint32_t)__builtin_popcount(mask) != m->channels ||
+        source_file(src) != m->id)
+        return 0;
+    uint32_t pos = *(const uint32_t *)(src + g_off_pos);
+    if (pos >= m->frames || frames > m->frames - pos)
+        return 0;  // (past the parts' end: the song as it is)
+    float target[PARTS_MOST + 1];
+    for (uint32_t i = 0; i <= m->count; i++)
+        target[i] = atomic_load_explicit(&g_parts_target[i], memory_order_relaxed);
+    if (atomic_exchange_explicit(&g_parts_new, 0, memory_order_relaxed))
+        memcpy(g_parts_gain, target, sizeof target[0] * (m->count + 1));  // (a new song's: at its weights at once)
+    int still = 1;
+    for (uint32_t i = 0; i <= m->count; i++)
+        still = still && g_parts_gain[i] == target[i] && target[i] == (i == 0 ? 1.0f : 0.0f);
+    if (!still) {  // (all of them as the song is, and there: nothing to do)
+        const int16_t *parts = (const int16_t *)((const uint8_t *)m->base + PARTS_HEADER) +
+                               (size_t)pos * m->count * m->channels;
+        parts_mix(pcm, parts, frames, m->channels, m->count, g_parts_gain, target, 1.0f / ((float)rate * PARTS_RAMP));
+    }
+    atomic_fetch_add_explicit(&g_parts_mixed, 1, memory_order_relaxed);
+    return 0;
+}
+
+// (The listener's thread.) "kparts PATH": the parts' file mapped (checked: its header, and its size for it), the one
+// before let go; "kparts off": none. 0, or -1
+static int kparts_command(const char *text) {
+    const char *path = text + 7;
+    parts_map *m = NULL;
+    if (strcmp(path, "off")) {
+        int fd = open(path, O_RDONLY);
+        if (fd < 0)
+            return -1;
+        struct stat st;
+        unsigned char head[PARTS_HEADER];
+        uint32_t f[6];
+        if (fstat(fd, &st) || st.st_size < PARTS_HEADER || pread(fd, head, sizeof head, 0) != (ssize_t)sizeof head ||
+            memcmp(head, "RSKPARTS", 8)) {
+            close(fd);
+            return -1;
+        }
+        memcpy(f, head + 8, sizeof f);  // version, file ID, rate, channels, frames, parts
+        if (f[0] != 1 || !f[1] || f[2] < 8000 || f[2] > 192000 || f[3] < 1 || f[3] > 2 || !f[4] || f[5] < 1 ||
+            f[5] > PARTS_MOST || (uint64_t)st.st_size < PARTS_HEADER + (uint64_t)f[4] * f[5] * f[3] * 2) {
+            close(fd);
+            return -1;
+        }
+        void *base = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_SHARED, fd, 0);
+        close(fd);
+        if (base == MAP_FAILED)
+            return -1;
+        m = malloc(sizeof *m);
+        if (!m) {
+            munmap(base, (size_t)st.st_size);
+            return -1;
+        }
+        *m = (parts_map){base, (size_t)st.st_size, f[1], f[2], f[3], f[4], f[5]};
+        atomic_store(&g_parts_target[0], 1.0f);  // (till the weights come: the song as it is)
+        for (int i = 1; i <= PARTS_MOST; i++)
+            atomic_store(&g_parts_target[i], 0.0f);
+        atomic_store(&g_parts_new, 1);
+    }
+    pthread_mutex_lock(&g_lock);
+    parts_map *was = atomic_exchange_explicit(&g_parts, m, memory_order_acq_rel);
+    if (g_parts_old) {
+        munmap(g_parts_old->base, g_parts_old->size);
+        free(g_parts_old);
+    }
+    g_parts_old = was;
+    if (!m)
+        atomic_store(&g_parts_mixed, 0);
+    pthread_mutex_unlock(&g_lock);
+    fprintf(stderr, LOG_PREFIX "%s\n", m ? "the song's parts from rs-keylights: mapped" : "the song's parts: none");
+    return 0;
+}
+
+// "kgains S W1 ... WN": the weights (each -4 to 4); 0, or -1
+static int kgains_command(const char *text) {
+    float w[PARTS_MOST + 1];
+    int n = 0;
+    const char *at = text + 7;
+    while (n <= PARTS_MOST) {
+        char *end;
+        float v = strtof(at, &end);
+        if (end == at)
+            break;
+        if (!(v >= -4.0f && v <= 4.0f))
+            return -1;
+        w[n++] = v;
+        at = end;
+    }
+    if (n < 1)
+        return -1;
+    for (int i = 0; i <= PARTS_MOST; i++)
+        atomic_store_explicit(&g_parts_target[i], i < n ? w[i] : 0.0f, memory_order_relaxed);
+    return 0;
+}
+
 static void state(char *out, size_t size) {
     pthread_mutex_lock(&g_lock);
     char loop[48] = "-", seen[48] = "ctl=0", made[24] = "-";
@@ -1982,10 +2165,12 @@ static void state(char *out, size_t size) {
     if (level >= 0.0f)
         snprintf(music_said, sizeof music_said, "%g", level);
     g_music_asked = 1;  // (read again on the game's thread, for the answer after)
+    parts_map *parts = atomic_load(&g_parts);
     snprintf(out, size, "riffloop hook=%d riff=%d loop=%s %s phrases=%s speed=%g accel=%d passes=%d screen=%s keys=%d "
-             "music=%s", g_hooked, riff, loop, seen, made, g_to_set || g_speed_now < 0.0f ? g_speed : g_speed_now,
+             "music=%s parts=%u:%u", g_hooked, riff, loop, seen, made, g_to_set || g_speed_now < 0.0f ? g_speed : g_speed_now,
              g_to_set || g_accelerator_now < 0 ? g_accelerator : g_accelerator_now, g_passes,
-             g_screen[0] ? g_screen : "-", g_keys_waiting, music_said);
+             g_screen[0] ? g_screen : "-", g_keys_waiting, music_said, parts ? parts->id : 0,
+             atomic_load(&g_parts_mixed));
     pthread_mutex_unlock(&g_lock);
 }
 
@@ -2061,6 +2246,10 @@ static int command(const char *text) {
         return kpage_command(text);
     if (!strncmp(text, "ktones ", 7))
         return ktones_command(text);
+    if (!strncmp(text, "kparts ", 7))
+        return kparts_command(text);
+    if (!strncmp(text, "kgains ", 7))
+        return kgains_command(text);
     if (!strcmp(text, "riff")) {
         pthread_mutex_lock(&g_lock);
         g_to_riff = 1, g_riff_waited = 0;
@@ -2338,6 +2527,15 @@ static int start(void) {
         fprintf(stderr, LOG_PREFIX "no input_sink hook point: the song list's wheel as the game has it\n");
     if (g_hooked && hook("frontend_open_file", FRONTEND_OPEN_FILE, open_pre, NULL) != 0)
         fprintf(stderr, LOG_PREFIX "no frontend_open_file hook point: the game's movies only\n");
+    typedef int64_t (*off_fn)(const char *name);
+    off_fn off = (off_fn)dlsym(RTLD_DEFAULT, "rc_off");  // (the runtime's names for the source's fields, if it has them)
+    if (off) {
+        int64_t got[4] = {off("ak_src_pbi"), off("ak_pbi_src_info"), off("ak_src_info_file_id"), off("ak_src_position")};
+        if (got[0] != INT64_MIN && got[1] != INT64_MIN && got[2] != INT64_MIN && got[3] != INT64_MIN)
+            g_off_pbi = got[0], g_off_info = got[1], g_off_id = got[2], g_off_pos = got[3];
+    }
+    if (hook("ak_src_submit", AK_SRC_SUBMIT, submit_pre, NULL) != 0)
+        fprintf(stderr, LOG_PREFIX "no ak_src_submit hook point (RS Re-ARMed 1.12 and later): the song's parts aren't mixed\n");
     const char *port_text = getenv("RS_RIFFLOOP_PORT");
     int port = port_text ? atoi(port_text) : DEFAULT_PORT;
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
