@@ -2,7 +2,7 @@
 
 The profile (<id>_PRFLDB, RS Re-ARMed's: its Steam stand-in keeps it under steam/<user>/221680/remote) is a 20-byte
 header ("EVAS", 1, 8 bytes of the profile's, the JSON's length) and the JSON (null-ended), zlib-compressed (level 9:
-the game's own bytes, as it writes them) and AES-256-ECB encrypted with the game's key. Its favourites are
+the game's own bytes, as it writes them) and AES-256-ECB encrypted with the game's key (keys.py). Its favourites are
 FavoritesListRoot.FavoritesList: songs' keys (a library song's id after its "#").
 
 A change is written only while the game's closed: it keeps its own copy as it runs and writes that back, so one made
@@ -25,7 +25,6 @@ from pathlib import Path
 PROFILES = Path.home() / "Library" / "Application Support" / "RS Re-ARMed" / "steam"
 BACKUPS = Path.home() / "Library" / "Application Support" / "rs-keylights" / "profile-backups"
 BACKUPS_KEPT = 20
-KEY = bytes.fromhex("0000000000000000000000000000000000000000000000000000000000000000")
 HEADER = 20
 MAGIC = b"EVAS"
 LIST = re.compile(rb'"FavoritesList"\s*:\s*\[([^\]]*)\]')
@@ -44,7 +43,8 @@ def profile_path(root: Path = PROFILES) -> Path | None:
 
 def _cipher():
     from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
-    return Cipher(algorithms.AES(KEY), modes.ECB())
+    from . import keys
+    return Cipher(algorithms.AES(keys.get("profile")), modes.ECB())
 
 
 def decode(raw: bytes) -> tuple[bytes, bytes]:

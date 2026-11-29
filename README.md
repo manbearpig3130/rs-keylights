@@ -18,6 +18,7 @@ Apple Silicon game) or Rocksmith 2014 Remastered. Other Casio keyboards with key
 ## Contents
 
 - [Setup](#setup)
+  - [Keys](#keys)
 - [The page](#the-page)
 - [Warm-up](#warm-up)
 - [Following Rocksmith](#following-rocksmith)
@@ -54,6 +55,25 @@ Connect the keyboard with a USB cable. It shows up as the MIDI port `CASIO USB-M
 
 The first run indexes the game's songs (about 30 s for 2,000 archives on a USB drive). Later runs only read new or
 changed archives. The game folder is RS Re-ARMed's, unless you give `--game-dir` or set `RS_KEYLIGHTS_GAME_DIR`.
+
+### Keys
+
+Rocksmith encrypts its song archives, its charts and its profiles. rs-keylights doesn't include the keys: it recognizes
+each one by its SHA-256 (`src/rs_keylights/keys.py`) and takes the key itself from your own copy of the game.
+
+- **Found in the game:** the archives' key and the profile's key, read from the game's program (RS Re-ARMed's copy, or
+  Steam's), and the archives' IV, worked out from one of the game's archives. This takes a couple of seconds, once.
+- **Added by you:** the two chart keys (Mac and PC), which the game doesn't store in a form that can be read off.
+
+The keys go in `~/Library/Application Support/rs-keylights/keys`, one a line, a name and the key's hex digits:
+
+```
+chart-mac <64 hex digits>
+chart-pc <64 hex digits>
+```
+
+Keys found in the game are added to the same file. A key that's missing or wrong is reported with its name, and a
+key is only used once its SHA-256 matches. Keep the file to yourself; it doesn't belong in any repository.
 
 Then start the page:
 
@@ -995,4 +1015,4 @@ The tests build small song files in the game's formats, so they need no game fil
 - Drum transcription is [ADTOF](https://github.com/MZehren/ADTOF) by MZehren, through xavriley's
   [PyTorch port](https://github.com/xavriley/ADTOF-pytorch).
 - Song separation is Demucs (htdemucs_6s), as rearmed-mods' Song Stems runs it.
-- The archive and song file keys are the well-known Rocksmith 2014 ones.
+- The game's keys aren't included: they come from your own copy of the game (see [Keys](#keys)).

@@ -7,18 +7,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, Sequence
 
-from cryptography.hazmat.primitives.ciphers import Cipher, algorithms
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 try:
     from cryptography.hazmat.decrepit.ciphers.modes import CFB
 except ImportError:  # cryptography before 47
     from cryptography.hazmat.primitives.ciphers.modes import CFB
 
-# Rocksmith 2014 archives (.psarc): a header, an AES-256-CFB encrypted table of contents (the
-# well-known Rocksmith key), then the files in zlib blocks. Entry 0 lists the other entries' names.
+from . import keys
 
-TOC_KEY = bytes.fromhex("0000000000000000000000000000000000000000000000000000000000000000")
-TOC_IV = bytes.fromhex("00000000000000000000000000000000")
+# Rocksmith 2014 archives (.psarc): a header, an AES-256-CFB encrypted table of contents (the game's key: keys.py),
+# then the files in zlib blocks. Entry 0 lists the other entries' names.
+
 HEADER = struct.Struct(">4sI4sIIIII")
 ENCRYPTED_TOC = 4
 VERSION = 0x00010004
@@ -67,7 +67,11 @@ class Archive:
         if len(toc) < entry_count * entry_size:
             raise ArchiveError(f"{self.path.name}: its table of contents is cut short")
         if flags & ENCRYPTED_TOC:
-            decryptor = Cipher(algorithms.AES(TOC_KEY), CFB(TOC_IV)).decryptor()
+            # (the IV only changes the first block, entry 0's digest, which nothing reads: the one that makes it
+            # zeros, as the game's are)
+            key = keys.get("archive")
+            first = Cipher(algorithms.AES(key), modes.ECB()).decryptor().update(toc[:16])
+            decryptor = Cipher(algorithms.AES(key), CFB(first)).decryptor()
             toc = decryptor.update(toc) + decryptor.finalize()
 
         # Entry: 16-byte MD5 of the name, first block index (4), length (5), offset (5)
@@ -173,7 +177,7 @@ def write_archive(path: Path, entries: Sequence[tuple[str, bytes | Stored]], blo
             sizes += size.to_bytes(2, "big")
             offset += len(data)
         first += len(blocks)
-    encryptor = Cipher(algorithms.AES(TOC_KEY), CFB(TOC_IV)).encryptor()
+    encryptor = Cipher(algorithms.AES(keys.get("archive")), CFB(keys.get("archive-iv"))).encryptor()
     table = encryptor.update(bytes(toc + sizes)) + encryptor.finalize()
     temp = path.with_name(f".{path.name}.part")
     with open(temp, "wb") as f:

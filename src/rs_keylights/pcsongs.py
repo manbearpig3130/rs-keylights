@@ -10,9 +10,10 @@ from typing import Callable, Iterable
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
+from . import keys
 from .library import SongIndex
 from .psarc import Archive, ArchiveError, Stored, write_archive
-from .sng import SNG_KEY_MAC, SNG_MAGIC
+from .sng import SNG_MAGIC
 
 # The PC's song archives (*_p.psarc) as the Mac game's (*_m.psarc), for the songs there's no Mac archive of. The two
 # platforms' archives of a song have the same files (the audio byte for byte), but for: their folders (songs/bin/generic
@@ -28,7 +29,6 @@ from .sng import SNG_KEY_MAC, SNG_MAGIC
 # of their own in the game's dlc (from-pc), which RS Re-ARMed's copy leaves alone; one whose PC archive is gone, or
 # has a Mac archive now, is removed.
 
-SNG_KEY_PC = bytes.fromhex("0000000000000000000000000000000000000000000000000000000000000000")
 SNG_TRAILER = 56  # (bytes after a chart's encrypted part: its signature, or none)
 FOLDERS = (("songs/bin/generic/", "songs/bin/macos/"), ("audio/windows/", "audio/mac/"))
 FREE_APP = "248750"  # (the free DLC custom songs carry: the game lists it)
@@ -73,12 +73,12 @@ def mac_chart(raw: bytes) -> bytes:
     after (its signature, or none: as they are), whichever is later; checked: its content as the PC's."""
     if len(raw) < 24 + SNG_TRAILER or int.from_bytes(raw[:4], "little") != SNG_MAGIC:
         raise PcSongsError("not a PC chart")
-    plain = _plain(raw, SNG_KEY_PC)
+    plain = _plain(raw, keys.get("chart-pc"))
     content, used = _content(plain)
     end = max(len(raw) - SNG_TRAILER, 24 + used)
-    encryptor = Cipher(algorithms.AES(SNG_KEY_MAC), modes.CTR(raw[8:24])).encryptor()
+    encryptor = Cipher(algorithms.AES(keys.get("chart-mac")), modes.CTR(raw[8:24])).encryptor()
     made = raw[:24] + encryptor.update(plain[:end - 24]) + encryptor.finalize() + raw[end:]
-    if _content(_plain(made, SNG_KEY_MAC))[0] != content:
+    if _content(_plain(made, keys.get("chart-mac")))[0] != content:
         raise PcSongsError("a chart that didn't come out the same")
     return made
 

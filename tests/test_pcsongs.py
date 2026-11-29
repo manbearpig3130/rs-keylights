@@ -7,12 +7,11 @@ import pytest
 from builders import N, Song, manifest, psarc, sng
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
-from rs_keylights import pcsongs
+from rs_keylights import keys
 from rs_keylights.cli import main
 from rs_keylights.library import SongIndex, read_arrangements
 from rs_keylights.pcsongs import FREE_APP, PcSongsError, mac_chart, mac_graph, mac_name, sync
 from rs_keylights.psarc import Archive, Stored, _unpacked, write_archive
-from rs_keylights.sng import SNG_KEY_MAC
 
 GRAPH = ('<urn:uuid:1> <http://emergent.net/aweb/1.0/canonical> "/songs/bin/generic".\n'
          '<urn:uuid:1> <http://emergent.net/aweb/1.0/relpath> "/songs/bin/generic/{key}_lead.sng".\n'
@@ -24,8 +23,8 @@ def pc_chart(song):
     """A chart as the PC has it: the Mac's (the builder's) encrypted with the PC's key instead."""
     raw = sng(song)
     iv, body, trailer = raw[8:24], raw[24:-56], raw[-56:]
-    mac = Cipher(algorithms.AES(SNG_KEY_MAC), modes.CTR(iv)).decryptor()
-    pc = Cipher(algorithms.AES(pcsongs.SNG_KEY_PC), modes.CTR(iv)).encryptor()
+    mac = Cipher(algorithms.AES(keys.get("chart-mac")), modes.CTR(iv)).decryptor()
+    pc = Cipher(algorithms.AES(keys.get("chart-pc")), modes.CTR(iv)).encryptor()
     return raw[:24] + pc.update(mac.update(body) + mac.finalize()) + pc.finalize() + trailer
 
 
