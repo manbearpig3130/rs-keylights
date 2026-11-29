@@ -9,8 +9,8 @@ from dataclasses import dataclass, field
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
-from rs_keylights.psarc import CFB, TOC_IV, TOC_KEY
-from rs_keylights.sng import SNG_KEY_MAC
+from rs_keylights import keys
+from rs_keylights.psarc import CFB
 
 
 @dataclass
@@ -114,7 +114,7 @@ def sng_plain(song: Song) -> bytes:
 def sng(song: Song, iv: bytes = bytes(range(16))) -> bytes:
     plain = sng_plain(song)
     body = struct.pack("<I", len(plain)) + zlib.compress(plain)
-    encryptor = Cipher(algorithms.AES(SNG_KEY_MAC), modes.CTR(iv)).encryptor()
+    encryptor = Cipher(algorithms.AES(keys.get("chart-mac")), modes.CTR(iv)).encryptor()
     return struct.pack("<II", 0x4A, 3) + iv + encryptor.update(body) + encryptor.finalize() + b"\x00" * 56
 
 
@@ -139,7 +139,7 @@ def psarc(files: dict[str, bytes], encrypt: bool = True, block_size: int = 0x100
         offset += sum(len(b) for b in blocks[first:first + max(1, -(-length // block_size))])
     toc += b"".join((len(b) if len(b) < block_size else 0).to_bytes(2, "big") for b in blocks)
     if encrypt:
-        encryptor = Cipher(algorithms.AES(TOC_KEY), CFB(TOC_IV)).encryptor()
+        encryptor = Cipher(algorithms.AES(keys.get("archive")), CFB(keys.get("archive-iv"))).encryptor()
         toc = encryptor.update(toc) + encryptor.finalize()
     header = struct.pack(">4sI4sIIIII", b"PSAR", 0x00010004, b"zlib", toc_length, entry_size, len(contents), block_size,
                          4 if encrypt else 0)
