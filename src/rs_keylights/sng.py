@@ -6,12 +6,13 @@ from dataclasses import dataclass
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
+from . import keys
+
 # A Mac arrangement file (songs/bin/macos/<name>.sng): u32 0x4A, u32 flags, 16-byte IV, then
-# AES-256-CTR (the well-known Mac key) over u32 plain length + a zlib stream. The plain data is a
+# AES-256-CTR (the Mac's key: keys.py) over u32 plain length + a zlib stream. The plain data is a
 # sequence of arrays (i32 count + records, little-endian) whose layout follows Rocksmith2014.NET by
 # iminashi. Each difficulty level has its own notes; a phrase's hardest level is the full part.
 
-SNG_KEY_MAC = bytes.fromhex("0000000000000000000000000000000000000000000000000000000000000000")
 SNG_MAGIC = 0x4A
 MAX_PLAIN = 64 << 20
 
@@ -65,7 +66,7 @@ def note_name(pitch: int) -> str:
 def decrypt(raw: bytes) -> bytes:
     if len(raw) < 28 or struct.unpack_from("<I", raw)[0] != SNG_MAGIC:
         raise SngError("not a Mac .sng")
-    decryptor = Cipher(algorithms.AES(SNG_KEY_MAC), modes.CTR(raw[8:24])).decryptor()
+    decryptor = Cipher(algorithms.AES(keys.get("chart-mac")), modes.CTR(raw[8:24])).decryptor()
     plain = decryptor.update(raw[24:]) + decryptor.finalize()
     length = struct.unpack_from("<I", plain)[0]
     if length > MAX_PLAIN:
