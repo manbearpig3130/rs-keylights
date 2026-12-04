@@ -3092,6 +3092,7 @@ class Gui:
         with self._lock:
             warming = self._warmup
             info["warmup"] = {**warming.info(), "hearing": self._warmup_heard()} if warming is not None else None
+        self._keyboard_back()  # (following without the keyboard: picked up once it's back, with no page open too)
         return info
 
     def _remote_song_info(self) -> dict[str, Any]:
