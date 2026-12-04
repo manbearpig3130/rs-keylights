@@ -401,6 +401,29 @@ def test_the_scale_climbs_the_keys_until_stopped(server):
     call(server, "/api/stop", {})
 
 
+def test_following_without_the_keyboard_goes_on_without_it_and_picks_it_up_once_its_back(server, no_real_game_loop,
+                                                                                         monkeypatch):
+    from rs_keylights import gui as gui_module
+    monkeypatch.setattr(gui_module, "KEYBOARD_LOOK_EVERY", 0.1)
+    gui = server.gui
+    gui.settings["midi_port"] = "Not There"  # (the keyboard unplugged: no MIDI output of its name)
+    status, state = call(server, "/api/follow", {})
+    assert status == 200 and state["mode"] == "following" and state["follow"]["keyboard"] is False
+    assert type(gui._session.keyboard._out).__name__ == "_NoMidiOut"  # (its stand-in: what it's sent, dropped)
+    time.sleep(0.15)
+    assert call(server, "/api/state")[1]["follow"]["keyboard"] is False  # (looked for again: still not there)
+    sid = first_song(server)
+    gui._followed = next(r for r in gui.index.arrangements() if gui_module.song_id(r) == sid)  # (a song shown)
+    gui.settings["midi_port"] = "CASIO USB-MIDI"  # (plugged in)
+    time.sleep(0.15)
+    call(server, "/api/state")  # (looked for: there, following again with it, in the background)
+    state = wait_for(lambda: call(server, "/api/state")[1], lambda st: st["follow"]["keyboard"])
+    assert state["mode"] == "following" and state["follow"]["keyboard"] is True
+    assert isinstance(gui._session.keyboard._out, FakeMidiOut)  # (the keyboard itself)
+    assert state["follow"]["song_id"] == sid  # (the song shown kept)
+    assert gui.toggle_follow() is False and not gui._follow_offline
+
+
 def test_the_pages_state_never_waits_for_the_follow_loops_lock(server, no_real_game_loop):
     gui = server.gui
     assert gui.toggle_follow() is True

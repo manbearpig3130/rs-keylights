@@ -375,6 +375,9 @@ Starting the warm-up stops a song playing or following, and playing a song stops
   it): hear its part from the song's own audio (its stem) and still see its notes on the keys. It stays in what plays, muted, so unmuting
   it is just as quick: its notes still ringing are struck again (only its own), in its tone.
 - The speed, loops and position are the game's.
+- It works without the keyboard too. If its MIDI output isn't there, following starts anyway, without lights or
+  sound on it: the song's stems in the game, the Launchkey and the rest work as usual, and the status line says the
+  keyboard isn't connected. Once it's plugged in, it's picked up within a few seconds.
 
 It knows where the game is in one of two ways:
 

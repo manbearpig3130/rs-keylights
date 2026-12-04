@@ -90,6 +90,7 @@ GAME_MIXER_SCREENS = (GAME_MIXER_SCREEN, "RSKeylights_Stems", "RSKeylights_Tones
 # on its other page; and TONES: each part's tone)
 GAME_MIXER_SLIDERS = 6  # its arrangements' sliders (the Launchkey's mixer knobs), then the Launchkey keys'
 GAME_SONGS_EVERY = 0.1  # seconds: following, its song list's highlight asked at most this often
+KEYBOARD_LOOK_EVERY = 3.0  # seconds: following without the keyboard, how often its MIDI output's looked for again
 GAME_SONGS_OWN = 0.6  # seconds after a remote moved the game's highlight its moves are taken as that one's
 GAME_HIGHLIGHT_REST = 1.0  # seconds a song stays highlighted in the game's song list (following, between songs) before
 # it's the song shown, to set up before it's played (its stems); moving through the list, none of the songs passed is
@@ -585,6 +586,8 @@ class Gui:
         self._game_parts_sent = -math.inf
         self._game_parts_error: str | None = None
         self._game_parts_failed: tuple[Any, float, int] | None = None  # (what failed to be made ready, when, how often)
+        self._follow_offline = False  # following without the keyboard (its MIDI output not there): no lights, no sound
+        self._keyboard_looked = -math.inf  # (when its output was last looked for, meanwhile)
         self._game_parts_lock = threading.Lock()
         self._song_stems_kept: tuple[dict[str, int], dict[str, int]] | None = None
         self._splits_done = 0
@@ -2914,17 +2917,23 @@ class Gui:
                 except Exception:  # (the song stopped meanwhile)
                     pass
 
-    def follow(self, body: dict[str, Any]) -> dict[str, Any]:
-        """Starts following the game with the settings kept (after any changes to them in the request)."""
+    def follow(self, body: dict[str, Any], keep_shown: bool = False) -> dict[str, Any]:
+        """Starts following the game with the settings kept (after any changes to them in the request); keep_shown:
+        the song shown as it was (following started again), till the game plays one."""
         if body:
             self.set_follow(body)
         with self._lock:
+            shown = self._followed if keep_shown else None
             if not self.play_options["silent"]:
                 self._check_sound_channel()
             self._end_idle_show()
             with self._keys_lock:  # a remote's keys wait, then play on its keyboard
                 self._stop()
-                keyboard = self._open_keyboard()
+                try:
+                    keyboard, offline = self._open_keyboard(), False
+                except KeyboardError:  # (not connected: the game, its stems and a remote followed all the same,
+                    keyboard, offline = self._keyboard_not_there(), True  # without its lights and sound; it's
+                    # picked up once it's back: _keyboard_back)
                 following = Following(OverlayClient(self.overlay_port), self.index, keyboard, self._follow_voices(),
                                       self.follow_settings["offset_ms"] / 1000, *self._light_timing(),
                                       parts_for=self._follow_parts(), trace=self._trace,
@@ -2932,8 +2941,40 @@ class Gui:
                                       song_offset=lambda ref: self.chart_offset(song_id(ref)), load=self.arrangement_of)
                 self._follow_extras(following)  # (its song's drum part)
                 following.start()
-                self._session, self._followed = following, None
+                self._session, self._followed = following, shown
+                self._follow_offline, self._keyboard_looked = offline, time.monotonic()
         return self.state()
+
+    def _keyboard_not_there(self) -> Keyboard:
+        """The keyboard as following has it when its MIDI output isn't there: every message dropped."""
+        port = str(self.settings["midi_port"])
+        keyboard = Keyboard(port, int(self.settings["channel"]), midi_out_factory=lambda: _NoMidiOut(port))
+        keyboard.open()
+        return keyboard
+
+    def _keyboard_back(self) -> None:
+        """Following without the keyboard: its MIDI output looked for (every KEYBOARD_LOOK_EVERY), and once it's
+        there, following started again with it (the song shown kept), in the background."""
+        if not self._follow_offline or time.monotonic() - self._keyboard_looked < KEYBOARD_LOOK_EVERY:
+            return
+        self._keyboard_looked = time.monotonic()
+        try:
+            ports = self._list_ports()
+        except Exception:  # (no MIDI: as it is)
+            return
+        wanted = str(self.settings["midi_port"]).casefold()
+        if any(wanted in str(port).casefold() for port in ports):
+            threading.Thread(target=self._follow_with_keyboard, name="rs-keylights keyboard back", daemon=True).start()
+
+    def _follow_with_keyboard(self) -> None:
+        with self._lock:
+            session = self._session
+            if not (isinstance(session, Following) and session.running and self._follow_offline):
+                return
+        try:
+            self.follow({}, keep_shown=True)
+        except Exception:  # (gone again: looked for again later)
+            pass
 
     def show_key(self) -> None:
         """The followed song's scale on the keys, where the song leaves them free."""
@@ -4855,8 +4896,10 @@ class Gui:
                         "arrangement": shown.persistent_id if shown else None,
                         "position": session.follower.position(time.monotonic()),
                         "messages": list(session.messages),
+                        "keyboard": not self._follow_offline,  # (its MIDI output there: its lights and sound)
                     })
         self._riff_sync((out.get("follow") or {}).get("song_id") if out["mode"] == "following" else None)
+        self._keyboard_back()
         return out
 
     @property
@@ -5116,6 +5159,7 @@ class Gui:
         turns the lights' channel up again)."""
         self._end_idle_show()
         self._audio_off()
+        self._follow_offline = False
         with self._keys_lock:
             warming, self._warmup = self._warmup, None
             if warming is not None:
@@ -5427,6 +5471,25 @@ def _png(dds: bytes) -> bytes | None:
 
 def _key_of(info: dict[str, Any]) -> Key:
     return Key(info["tonic"], info["mode"])
+
+
+class _NoMidiOut:
+    """A keyboard's MIDI output that isn't there (following without it): its port named, every message dropped."""
+
+    def __init__(self, port: str):
+        self._port = port
+
+    def get_ports(self) -> list[str]:
+        return [self._port]
+
+    def open_port(self, port: int = 0, name: str | None = None) -> None:
+        pass
+
+    def send_message(self, message: list[int]) -> None:
+        pass
+
+    def close_port(self) -> None:
+        pass
 
 
 def _play_show(keyboard: Keyboard, show: KeyShow, quit_: threading.Event, done: Callable[[Keyboard], None]) -> None:

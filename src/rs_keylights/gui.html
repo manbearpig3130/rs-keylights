@@ -5495,8 +5495,10 @@ function showState(st) {
       (speed !== 1 ? ` · ${Math.round(speed * 100)}%` : "");
     status.title = st.song.parts.map((p) => `${p.name}: ${p.lights} lit, ${p.sound}`).join("\n");
   } else if (st.mode === "following") {
-    status.textContent = st.follow.song ? `Following: ${st.follow.song}` : "Following Rocksmith: waiting for a song";
-    status.title = "";
+    status.textContent = (st.follow.song ? `Following: ${st.follow.song}` : "Following Rocksmith: waiting for a song") +
+      (st.follow.keyboard === false ? ` · the ${KB()} isn't connected` : "");
+    status.title = st.follow.keyboard === false ? `Following without the ${KB()}: no lights or sound on it, but the ` +
+      "song's stems, the Launchkey and everything else work. It's picked up as soon as it's plugged in." : "";
   } else if (st.warmup && !st.warmup.done) {
     const w = st.warmup, drill = warmup && warmup.drills[w.drill];
     status.className = "on";
