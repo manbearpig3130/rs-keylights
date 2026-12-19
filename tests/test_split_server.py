@@ -128,7 +128,12 @@ def test_bs_roformer_splits_on_the_server_given_else_here(server, tmp_path, monk
 
     def run(args, env, what, along=None):  # (its own Python here: each part, the song as it is)
         calls.append(what)
-        if what == "Separating it with BS-RoFormer SW":
+        if what == "Separating it with BS-RoFormer SW" and "--split" in args:  # (Linux: the server's --split)
+            out, parts = Path(args[args.index("--out") + 1]), args[args.index("--parts") + 1].split(",")
+            for part in parts:
+                write_wav(out / f"{part}.wav", song())
+                write_flac(out / f"{part}.wav", out / f"{part}.flac")
+        elif what == "Separating it with BS-RoFormer SW":
             out, parts = Path(args[5]), args[6:]
             for part in parts:
                 song().tofile(out / f"{part}.raw")
