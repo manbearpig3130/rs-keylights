@@ -1,7 +1,9 @@
+import sys
+
 import numpy as np
 import pytest
 
-from rs_keylights import drums
+from rs_keylights import drums, homes
 from rs_keylights.drums import ALIGN_LEAST, CRASH, KICK, RIDE, SNARE, TOMS, Hit, align, pick, refine, snap
 from rs_keylights.library import ArrangementRef
 from rs_keylights.parts import DrumVoices, drum_track, drum_tracks, place
@@ -104,15 +106,25 @@ def test_one_made_before_drum_parts_were_aligned_is_aligned_once_it_has_the_beat
     assert json.loads(path.read_text())["aligned"] is True and drums.kept(ref) == align(hits, beats)  # (kept so)
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS's taskpolicy")
 def test_its_heavy_tools_run_at_the_background_priority(tmp_path, monkeypatch):
     assert drums.in_background(["tool", "a"]) == ["/usr/sbin/taskpolicy", "-c", "background", "tool", "a"]
     monkeypatch.setattr(drums, "TASKPOLICY", tmp_path / "none")
     assert drums.in_background(["tool", "a"]) == ["tool", "a"]  # (without it: as it is)
 
 
-def test_making_one_says_what_its_tools_lack(tmp_path):
+def test_on_linux_its_heavy_tools_run_in_the_idle_class_else_at_nice_19(monkeypatch):
+    monkeypatch.setattr(homes, "LINUX", True)
+    monkeypatch.setattr(drums.shutil, "which", lambda name: "/usr/bin/chrt" if name == "chrt" else None)
+    assert drums.in_background(["tool", "a"]) == ["/usr/bin/chrt", "--idle", "0", "tool", "a"]
+    monkeypatch.setattr(drums.shutil, "which", lambda name: None)
+    assert drums.in_background(["tool", "a"]) == ["nice", "-n", "19", "tool", "a"]
+
+
+def test_making_one_says_what_its_tools_lack(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))  # (Linux: no Song Stems' codebooks either)
     ref = ArrangementRef("ID", str(tmp_path / "song_m.psarc"), "songs/bin/macos/song_lead.sng", "SongKey", "Lead")
-    with pytest.raises(drums.DrumsError, match="tools/drums-setup.sh"):
+    with pytest.raises(drums.DrumsError, match=f"tools/{drums.DRUMS_SETUP}"):
         drums.make(ref, [], tmp_path)
     assert not drums.setup_done()
     with pytest.raises(drums.DrumsError, match="game's image"):
@@ -300,6 +312,11 @@ np.save(sys.argv[-1], np.zeros((50, 5), dtype=np.float32))
         for stem in stems.SEPARATED[1:]:
             (folder / f"{stem}{partfile.EXT}").write_bytes(b"")
         (folder / "done.json").write_text(json.dumps({"version": stems.STEMS_VERSION}))
+    if homes.LINUX and not split:  # (Song Stems' Linux helper doesn't separate the drums: the song's parts)
+        with pytest.raises(drums.DrumsError, match="split it into them first"):
+            drums.make(ref, [], tmp_path, tools=tools, stems_home=home, cache=tmp_path / "made",
+                       parts_cache=parts_cache)
+        return
     assert drums.make(ref, [], tmp_path, tools=tools, stems_home=home, cache=tmp_path / "made",
                       parts_cache=parts_cache) == []
     assert (tmp_path / "separated").exists() != split
@@ -346,3 +363,31 @@ def test_with_the_kits_pieces_crash_or_ride_open_or_closed_hats_and_velocities_c
     assert notes[6:] == [drums.KICK, drums.KICK] and hits[6].velocity > hits[7].velocity + 30  # (from the kick's own)
     plain = drums.refine(picked, np.zeros(rate * 7, dtype=np.float32), rate)  # (without them: every hi-hat closed)
     assert [h.note for h in plain][:4] == [drums.CLOSED_HAT] * 4
+
+
+def test_on_linux_the_decoder_is_song_stems_own_without_the_setups_and_the_codebooks_come_from_its_image(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(homes, "LINUX", True)
+    monkeypatch.setenv("RS_NATIVE_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    tools = tmp_path / "tools"
+    assert drums.helper(tools) == tools / "rs-stems-drums" and not drums.can_decode(tools)  # (neither there)
+    (tmp_path / "home" / "stems").mkdir(parents=True)
+    (tmp_path / "home" / "stems" / "rs-stems").write_bytes(b"")  # (rearmed-mods' Song Stems, installed)
+    assert drums.helper(tools) == tmp_path / "home" / "stems" / "rs-stems" and drums.can_decode(tools)
+    tools.mkdir()
+    (tools / "rs-stems-drums").write_bytes(b"")  # (linux-setup.sh's own: first)
+    assert drums.helper(tools) == tools / "rs-stems-drums"
+    game = tmp_path / "home" / "game"
+    with pytest.raises(drums.DrumsError, match="Rocksmith2014.app"):  # (no image at all: the Mac's said)
+        drums.codebooks(game, tools / "codebooks.bin")
+    (tmp_path / "cache" / "rs-rearmed" / "stems").mkdir(parents=True)
+    (tmp_path / "cache" / "rs-rearmed" / "stems" / "codebooks.bin").write_bytes(b"RSCB songstems")
+    drums.codebooks(game, tools / "codebooks.bin")  # (Song Stems' copy, from inside the game)
+    assert (tools / "codebooks.bin").read_bytes() == b"RSCB songstems"
+    (tmp_path / "home" / "image").mkdir()
+    (tmp_path / "home" / "image" / "Rocksmith2014_x64_decrypted").write_bytes(b"another build")
+    with pytest.raises(drums.DrumsError, match="isn't the one known"):  # (the Linux edition's image: read)
+        drums.codebooks(game, tools / "codebooks.bin")
+    from rs_keylights import stems
+    assert not stems.can_make(tools, stems.DEMUCS)  # (Song Stems' Linux helper: the guitar and bass alone)

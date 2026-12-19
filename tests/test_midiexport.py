@@ -180,7 +180,7 @@ def test_the_page_and_the_command_save_a_song_as_a_midi_file(tmp_path, monkeypat
             urllib.request.urlopen(srv.url + "api/export/audio?id=" + quote(sid), timeout=5)
             raise AssertionError("no decoder: refused")
         except urllib.error.HTTPError as exc:
-            assert exc.code == 400 and b"drums-setup.sh" in exc.read()
+            assert exc.code == 400 and drums.SETUP.encode() in exc.read()
     finally:
         gui.close()
         srv.shutdown()
