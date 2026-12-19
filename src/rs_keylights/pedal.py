@@ -11,6 +11,8 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from . import homes
+
 # The guitar's pedal, a Harley Benton DNAfx GiT (the Core too): its presets switched over USB by dnafx-preset
 # (~/git/dnafx-preset, installed with: uv pip install --python .venv/bin/python -e ~/git/dnafx-preset), and their
 # names read from the pedal itself (kept in NAMES_CACHE, which writing presets to it updates too; else from a backup
@@ -22,7 +24,7 @@ NEEDS = "Needs dnafx-preset: uv pip install --python .venv/bin/python -e ~/git/d
 BACKUP_FOLDERS = ("Music", "Documents", "Desktop", "Downloads")  # where a backup's looked for (the newest)
 BACKUP_PRESETS = b"HB80_PRESET"  # a backup's presets: after this, a record each (its number, then its name)
 FIRST_NAME, RECORD, NAME = 0x122, 194, 16  # bytes: the first one's name after it, each record, a name at most
-SIDEKICK_LOG = Path.home() / "Library" / "Application Support" / "RS Re-ARMed" / "logs" / "sidekick-dnafx-preset.log"
+SIDEKICK_LOG = homes.rearmed_home() / "logs" / "sidekick-dnafx-preset.log"
 SWITCHED = re.compile(rb"Switched to slot (\d+)")
 LOG_TAIL = 8192  # bytes of its log read, for the last switch
 SWITCH = (sys.executable, "-m", "dnafx_preset", "set")  # dnafx-preset switching it (the slot after)

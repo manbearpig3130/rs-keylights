@@ -24,13 +24,17 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
+from . import homes
+
 SUPPORT = Path.home() / "Library" / "Application Support"
-KEYS_FILE = SUPPORT / "rs-keylights" / "keys"
+KEYS_FILE = SUPPORT / "rs-keylights" / "keys"  # (on Linux too: a plain folder there)
 GAME_DIR_ENV = "RS_KEYLIGHTS_GAME_DIR"
-REARMED = SUPPORT / "RS Re-ARMed"
+REARMED = homes.rearmed_home()  # (on Linux, ~/.local/share/rs-rearmed: homes.py)
 STEAM_GAME_DIR = SUPPORT / "Steam" / "steamapps" / "common" / "Rocksmith2014"
 IMAGES = (Path("Rocksmith2014.app") / "Contents" / "Resources" / "Rocksmith2014.x86_64",  # (RS Re-ARMed's copy)
-          Path("Rocksmith2014.app") / "Contents" / "MacOS" / "Rocksmith2014")  # (the game as Steam has it)
+          Path("Rocksmith2014.app") / "Contents" / "MacOS" / "Rocksmith2014",  # (the game as Steam has it)
+          *((Path("..") / "image" / "Rocksmith2014_x64_decrypted",) if homes.LINUX else ()))  # (RS Re-ARMed's Linux
+# edition's, beside its game folder)
 
 # name: (SHA-256 of the key's bytes, its length, what it's for)
 KNOWN = {
@@ -110,7 +114,7 @@ def note(name: str, key: bytes, path: Path | None = None) -> None:
 
 
 def game_dirs() -> list[Path]:
-    """The game folders to look in: RS_KEYLIGHTS_GAME_DIR's, RS Re-ARMed's copy, Steam's."""
+    """The game folders to look in: RS_KEYLIGHTS_GAME_DIR's, RS Re-ARMed's copy, Steam's (the Mac's)."""
     dirs = []
     if os.environ.get(GAME_DIR_ENV):
         dirs.append(Path(os.environ[GAME_DIR_ENV]).expanduser())

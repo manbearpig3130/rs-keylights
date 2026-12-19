@@ -10,7 +10,7 @@ import wave
 from pathlib import Path
 from typing import Sequence, TextIO
 
-from . import dnafxtone, drums, midiexport, pcsongs, sampler, songlistfix
+from . import dnafxtone, drums, homes, midiexport, pcsongs, sampler, songlistfix
 from .follow import DEFAULT_OVERLAY_PORT, Follower, OverlayClient
 from .gui import DEFAULT_GUI_PORT, part_order, song_export
 from .pedal import remember_names
@@ -30,7 +30,7 @@ from .sound import BASS_TONE, GUITAR_TONE, KEYBOARD_CHANNELS, PINCH_TONE, SoundC
 from .tones import DRUM_SET_BANK, DRUM_SETS, TONES, Tone, find_tones, tone
 
 GAME_DIR_ENV = "RS_KEYLIGHTS_GAME_DIR"
-REARMED_GAME_DIR = Path.home() / "Library" / "Application Support" / "RS Re-ARMed" / "game-dir"
+REARMED_GAME_DIR = homes.rearmed_home() / "game-dir"  # (the Mac's: where its copy of the game is)
 STEAM_GAME_DIR = Path.home() / "Library" / "Application Support" / "Steam" / "steamapps" / "common" / "Rocksmith2014"
 PART_ORDER = ("lead", "rhythm", "combo", "bass")
 
@@ -292,6 +292,8 @@ def game_dir(args: argparse.Namespace) -> Path:
         found = Path(os.environ[GAME_DIR_ENV]).expanduser()
     elif REARMED_GAME_DIR.is_file():
         found = Path(REARMED_GAME_DIR.read_text().strip())
+    elif homes.LINUX:  # (RS Re-ARMed's Linux edition: its copy is always in its home)
+        found = homes.rearmed_game_dir()
     else:
         found = STEAM_GAME_DIR
     if not (found / "dlc").is_dir() and not (found / "songs.psarc").is_file():

@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from . import rig
+from . import homes, rig
 from .library import ArrangementRef
 from .pedal import NEEDS, SLOTS
 from .rig import CATEGORIES, SLOT_NAMES, Presets, song_key
@@ -22,7 +22,7 @@ from .tonemessages import Settings, SongRig, SongTones, read_rig, song_tones
 # and changes to them written to those files: a tone's category or preset for its song, the song's style, and the rules
 # for every song. Both read their files again when they change: the pedal follows within a second or so.
 
-SIDEKICKS = Path.home() / "Library" / "Application Support" / "RS Re-ARMed" / "mods" / "sidekicks.conf"
+SIDEKICKS = homes.rearmed_home() / "mods" / "sidekicks.conf"
 DEFAULT_TONE_MAP = Path.home() / ".config" / "dnafx-preset" / "tones.toml"
 EFFECTS = ("chorus", "flanger", "phaser", "tremolo", "vibe", "modulation", "delay")  # (dnafx-preset's, in its order)
 SECTIONS = ("categories", "effects", "styles", "artists", "songs")
