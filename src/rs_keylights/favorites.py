@@ -22,13 +22,16 @@ import time
 import zlib
 from pathlib import Path
 
-PROFILES = Path.home() / "Library" / "Application Support" / "RS Re-ARMed" / "steam"
+from . import homes
+
+PROFILES = homes.rearmed_home() / "steam"
 BACKUPS = Path.home() / "Library" / "Application Support" / "rs-keylights" / "profile-backups"
 BACKUPS_KEPT = 20
 HEADER = 20
 MAGIC = b"EVAS"
 LIST = re.compile(rb'"FavoritesList"\s*:\s*\[([^\]]*)\]')
-GAME = "Rocksmith2014"  # (the game's process)
+GAME = "rs-rearmed" if homes.LINUX else "Rocksmith2014"  # (the game's process: with PROFILES, so the profile's
+# never written while it runs)
 
 
 class ProfileError(Exception):
