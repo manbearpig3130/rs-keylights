@@ -43,6 +43,7 @@ def test_a_short_song_is_one_chunk():
     assert np.concatenate(got, axis=1).shape == (2, 1000)
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="the Mac's Core ML worker (Linux's: the split server's)")
 def test_its_parts_are_made_by_its_own_python_and_kept_as_its_separators(tmp_path, monkeypatch):
     rate, frames = 48000, 4800
     song = (np.arange(frames * 2).reshape(-1, 2) % 1000).astype(np.int16)
@@ -94,3 +95,88 @@ open(f"{{out}}/progress", "w").write("3 3")
         error = np.sqrt(np.mean((parts[stem].astype(float) - expected) ** 2)) / np.sqrt(np.mean(expected ** 2.0))
         assert error < 0.05, stem
     assert roformer_worker.SOURCES.index("guitar") == 4  # (the model's order)
+
+
+def test_on_linux_its_split_here_by_the_split_servers_own_split_with_the_kit_and_melody_if_its_models_are_there(
+        tmp_path, monkeypatch):
+    from rs_keylights import homes
+    rate, frames = 44100, 44100
+    song = (np.arange(frames * 2).reshape(-1, 2) % 1000).astype(np.int16)
+
+    def decode(ref, game_dir, out, tools=None):
+        with wave.open(str(out), "wb") as w:
+            w.setnchannels(2), w.setsampwidth(2), w.setframerate(rate), w.writeframes(song.tobytes())
+
+    monkeypatch.setattr(homes, "LINUX", True)
+    monkeypatch.setattr(drums, "decode", decode)
+    data = tmp_path / "split-data"
+    monkeypatch.setenv("RS_KEYLIGHTS_SPLIT_DATA", str(data))
+    monkeypatch.delenv("RS_KEYLIGHTS_ROFORMER_TOOLS", raising=False)
+    server = tmp_path / "rs-keylights-split-server.py"
+    monkeypatch.setenv("RS_KEYLIGHTS_SPLIT_SERVER", str(server))
+    assert roformer.tools_dir() == data and roformer.script() == server and not roformer.ready()
+    (data / "venv" / "bin").mkdir(parents=True)
+    (data / "model").mkdir()
+    for made in (data / "venv" / "ready.json", data / "model" / roformer.CHECKPOINT, server):
+        made.write_text("")
+    python = data / "venv" / "bin" / "python"  # (the server's Python, splitting: each part the song at a gain)
+    python.write_text(f"""#!{sys.executable}
+import json, subprocess, sys, wave
+import numpy as np
+args = sys.argv[1:]
+json.dump(args, open({str(tmp_path / "asked.json")!r}, "w"))
+out, parts = args[args.index("--out") + 1], args[args.index("--parts") + 1].split(",")
+with wave.open(args[args.index("--split") + 1]) as w:
+    pcm = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).reshape(-1, 2)
+for k, part in enumerate(parts):
+    if part == "melody":
+        open(f"{{out}}/melody.json", "w").write('{{"hop": 0.01, "f0": [], "sure": []}}')
+        continue
+    with wave.open(f"{{out}}/{{part}}.wav", "wb") as w:
+        w.setnchannels(2), w.setsampwidth(2), w.setframerate({rate}), w.writeframes((pcm // (k + 2)).tobytes())
+    if sys.platform == "darwin":
+        subprocess.run(["afconvert", "-f", "flac", "-d", "flac", f"{{out}}/{{part}}.wav", f"{{out}}/{{part}}.flac"],
+                       check=True)
+    else:
+        import soundfile
+        soundfile.write(f"{{out}}/{{part}}.flac", (pcm // (k + 2)).astype(np.int16), {rate}, format="FLAC",
+                        subtype="PCM_16")
+open(f"{{out}}/progress", "w").write("1.0000")
+""")
+    python.chmod(0o755)
+    assert roformer.ready()
+    ref = ArrangementRef("ID", str(tmp_path / "song_m.psarc"), "songs/bin/macos/song_lead.sng", "SongKey", "Lead")
+    cache, kit = tmp_path / "stems", tmp_path / "kit"
+    kit.mkdir()
+    far = []
+    assert stems.make(ref, tmp_path, cache=cache, progress=far.append, separator=stems.ROFORMER, kit_out=kit) == []
+    asked = json.loads((tmp_path / "asked.json").read_text())
+    assert asked[:4] == ["-I", str(server), "--serve", "--data"] and asked[asked.index("--device") + 1] == "auto"
+    assert asked[asked.index("--parts") + 1] == ",".join(stems.SEPARATED)  # (no DrumSep, no RMVPE: the parts alone)
+    assert stems.split_with(ref, cache) == [stems.ROFORMER] and far[-1] == 1.0 and far == sorted(far)
+    parts = stems.load(ref, song, cache, separator=stems.ROFORMER)
+    assert parts is not None
+    from rs_keylights import partfile
+    for k, stem in enumerate(stems.SEPARATED):  # (each as it was made: AAC's error aside, on the Mac)
+        expected = song // (k + 2)
+        error = np.sqrt(np.mean((parts[stem].astype(float) - expected) ** 2)) / np.sqrt(np.mean(expected ** 2.0))
+        assert error < 0.1, stem
+        assert not partfile.NATIVE or np.array_equal(parts[stem], expected), stem  # (FLAC: exactly)
+    (data / "model" / roformer.KIT_CHECKPOINT).write_text("")  # (the server's setup's DrumSep and RMVPE: theirs too)
+    (data / "model" / roformer.MELODY_CHECKPOINT).write_text("")
+    pieces = stems.make(ref, tmp_path, cache=cache, separator=stems.ROFORMER, kit_out=kit, melody=True)
+    assert pieces == [*stems.KIT, "melody"]
+    assert json.loads((tmp_path / "asked.json").read_text())[-1] == ",".join([*stems.SEPARATED, *stems.KIT, "melody"])
+    assert sorted(p.name for p in kit.iterdir()) == sorted([f"{p}.wav" for p in stems.KIT] + ["melody.json"])
+
+
+def test_the_linux_setups_checkpoints_are_the_split_servers():
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("split_server_names", roformer.script())
+    assert spec is not None and spec.loader is not None
+    server = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(server)
+    assert (roformer.CHECKPOINT, roformer.KIT_CHECKPOINT) == (server.CHECKPOINT, server.KIT_CHECKPOINT)
+    assert roformer.MELODY_CHECKPOINT in server.MELODY_MODEL
+    assert roformer.script() == Path(__file__).resolve().parent.parent / "tools" / "rs-keylights-split-server.py"
