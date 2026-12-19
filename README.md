@@ -19,6 +19,7 @@ Apple Silicon game) or Rocksmith 2014 Remastered. Other Casio keyboards with key
 
 - [Setup](#setup)
   - [Keys](#keys)
+  - [On Linux](#on-linux)
 - [The page](#the-page)
 - [Warm-up](#warm-up)
 - [Following Rocksmith](#following-rocksmith)
@@ -88,6 +89,39 @@ other arguments to the script to change that) and shows the page in a window of 
 working, and clicking the app shows it again; quitting the app gives the Launchkey back. Exports save to Downloads,
 and the View menu zooms the page (⌘+, ⌘-, ⌘0). Its output goes to `~/Library/Logs/rs-keylights.log`. macOS asks once
 for the microphone, which the Guitar card and warm-ups use.
+
+### On Linux
+
+rs-keylights runs on Linux (x86-64) with [RS Re-ARMed's Linux edition](https://github.com/bbelgg/rs-rearmed) and the
+riffloop mod's Linux build (rearmed-sidekicks: `riffloop.so` in `~/.local/share/rs-rearmed/mods/`).
+
+```sh
+tools/linux-setup.sh --drums --desktop
+uv run rs-keylights gui
+```
+
+`linux-setup.sh` makes rs-keylights' Python, finds the decoder (Song Stems' helper, as the Linux edition installs it,
+or built from rearmed-mods' source), and sets up BS-RoFormer SW (the split server's own setup, see below). `--drums`
+adds the drum transcriber; `--desktop` adds an applications menu entry that starts the page. It needs `uv`; the song's
+own audio and the guitar's input need PortAudio (`pacman -S portaudio`).
+
+Start rs-keylights from a terminal or the menu, never from the game. The Linux edition gives the game, and every
+program it starts, no socket but a unix one, so the page couldn't listen on its port.
+
+What's different from the Mac:
+
+- **The game folder** is the Linux edition's: `~/.local/share/rs-rearmed/game` (`RS_NATIVE_HOME`, else
+  `$XDG_DATA_HOME/rs-rearmed`). The keys are read from its image (`~/.local/share/rs-rearmed/image`); the chart keys
+  go in the same keys file as on the Mac, `~/Library/Application Support/rs-keylights/keys`. rs-keylights' own folders
+  are under `~/Library` as on the Mac.
+- **riffloop** is asked on a unix socket, `~/.local/share/rs-rearmed/riffloop.sock` (`RS_RIFFLOOP_SOCKET`), not UDP.
+- **Splitting** is BS-RoFormer SW alone, with the split server's code and checkpoint, on this computer's NVIDIA GPU if
+  it has one, else on the CPU (many times slower: about 16 times a song's length on a 12-thread desktop CPU). It shares
+  `~/.local/share/rs-keylights-split` with a split server on the same PC. A split server set on the page is still
+  asked first. Demucs isn't there: Song Stems' Linux helper separates only the guitar and bass.
+- **The parts** are kept as FLAC (up to about 20 MB a part for 4 minutes), not AAC, every sample as it was made.
+- **Audio devices** are PortAudio's: choose them again on the page.
+- **Not yet on Linux:** the Dock app, album art (it uses macOS's `sips`), and the DNAfx pedal (it needs a udev rule).
 
 ## The page
 
@@ -1007,7 +1041,9 @@ uv pip install --python .venv/bin/python -e ".[test]"
 .venv/bin/pyright src
 ```
 
-The tests build small song files in the game's formats, so they need no game files.
+The tests build small song files in the game's formats, so they need no game files. On Linux they run the same way
+(`uv sync --inexact --python 3.12 --extra test --extra drums --extra listen`, then `uv run pytest`); the Mac's own
+(afconvert, Core ML, taskpolicy) are skipped there, and the Linux ones on the Mac.
 
 ## Credits
 
