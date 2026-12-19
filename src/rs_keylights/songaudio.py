@@ -235,8 +235,10 @@ class SongAudio:
                                              daemon=True)
             self._unheard.start()
             return
-        import sounddevice
-        factory = self._factory or sounddevice.OutputStream
+        factory = self._factory
+        if factory is None:
+            import sounddevice
+            factory = sounddevice.OutputStream
 
         def callback(out: Any, frames: int, time_info: Any, _status: Any) -> None:
             at, exact = _heard(time_info)

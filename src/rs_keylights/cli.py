@@ -17,7 +17,7 @@ from .pedal import remember_names
 from .pedalwriter import PedalWriter
 from .keyboard import DEFAULT_CHANNEL, DEFAULT_PORT, Keyboard, KeyboardError
 from .lights import LIGHTS_EARLY, MIN_PERIOD
-from .listen import BASS_LOWEST, DEVICE as GUITAR_INPUT, HOP, LOWEST, RATE, Detector
+from .listen import BASS_LOWEST, DEVICE as GUITAR_INPUT, HOP, LOWEST, NO_PORTAUDIO, RATE, Detector
 from .library import NO_NOTES, ArrangementRef, SongIndex, read_arrangements
 from .player import play
 from .priority import settle
@@ -449,6 +449,9 @@ def run_listen(args: argparse.Namespace) -> int:
         import sounddevice
     except ImportError:
         print('Needs numpy and sounddevice: pip install -e ".[listen]"', file=sys.stderr)
+        return 1
+    except OSError:
+        print(f"rs-keylights: {NO_PORTAUDIO}", file=sys.stderr)
         return 1
     lowest = BASS_LOWEST if args.bass else LOWEST
     shown: tuple[int, ...] | None = None

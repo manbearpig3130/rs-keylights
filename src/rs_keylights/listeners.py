@@ -135,9 +135,12 @@ class InputTap:
         self._stream: Any = None
 
     def start(self) -> None:
-        import sounddevice
-        factory = self._factory or sounddevice.InputStream
-        info = (self._query or (lambda name: sounddevice.query_devices(name, "input")))(self.device)
+        factory, query = self._factory, self._query
+        if factory is None or query is None:  # (tests: their own; else sounddevice's)
+            import sounddevice
+            factory = factory or sounddevice.InputStream
+            query = query or (lambda name: sounddevice.query_devices(name, "input"))
+        info = query(self.device)
         most = int(info["max_input_channels"])
         if self.channel > most:
             raise ValueError(f"{self.device} has {most} inputs")

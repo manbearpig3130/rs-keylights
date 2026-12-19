@@ -5418,7 +5418,7 @@ def _audio_outputs() -> list[str]:
     """The audio outputs there are (to play a song's own audio on), if sounddevice is installed."""
     try:
         import sounddevice
-    except ImportError:
+    except (ImportError, OSError):  # (OSError: no PortAudio, a library of the system's on Linux)
         return []
     try:
         return [str(d["name"]) for d in sounddevice.query_devices() if d["max_output_channels"] > 0]
@@ -5440,7 +5440,7 @@ def _audio_inputs() -> list[str]:
     """The audio inputs there are (to hear a guitar on), if sounddevice is installed."""
     try:
         import sounddevice
-    except ImportError:
+    except (ImportError, OSError):  # (OSError: no PortAudio, a library of the system's on Linux)
         return []
     try:
         return [str(d["name"]) for d in sounddevice.query_devices() if d["max_input_channels"] > 0]

@@ -14,6 +14,8 @@ from typing import Any, Callable, Sequence
 DEVICE = "Rocksmith USB Guitar Adapter"
 RATE = 48000
 HOP = 512  # samples between looks (about 11 ms)
+NO_PORTAUDIO = ("Needs PortAudio, which sounddevice plays and listens through (on Linux the system's: on Arch, "
+                "pacman -S portaudio; on Fedora, dnf install portaudio)")
 WINDOW = 4096  # samples looked at (about 85 ms: a few periods of the lowest notes)
 GATE = 0.003  # rms (the last few hops) below this: nothing played (the cable's own noise is about 0.0001)
 CLEAR = 0.15  # YIN's threshold: how far from periodic a pitch can be (0: perfectly)
@@ -241,6 +243,9 @@ class Listener:
         except ImportError:
             self.error = 'Needs numpy and sounddevice: pip install -e ".[listen]"'
             return
+        except OSError:
+            self.error = NO_PORTAUDIO
+            return
         try:
             detector = Detector()
             with sounddevice.InputStream(samplerate=RATE, channels=self.channel, device=self.device, blocksize=HOP,
@@ -437,6 +442,9 @@ class OnsetListener:
             import sounddevice
         except ImportError:
             self.error = 'Needs numpy and sounddevice: pip install -e ".[listen]"'
+            return
+        except OSError:
+            self.error = NO_PORTAUDIO
             return
         try:
             onsets = Onsets(lowest=self.lowest)
