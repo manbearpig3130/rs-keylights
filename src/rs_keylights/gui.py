@@ -5077,8 +5077,15 @@ class Gui:
                 self._synths_missing[port] = time.monotonic()
             return None
         with self._lock:
-            self._synths[port] = synth
-            self._synths_missing.pop(port, None)
+            kept = self._synths.get(port)
+            if kept is not None and kept.is_open:  # (opened meanwhile, asked from another thread: that one kept)
+                opened, synth = synth, kept
+            else:
+                opened = None
+                self._synths[port] = synth
+                self._synths_missing.pop(port, None)
+        if opened is not None:
+            opened.close()  # (its MIDI client deleted: on Linux one of the ALSA sequencer's 64)
         return synth
 
     def output_status(self) -> dict[str, bool]:
