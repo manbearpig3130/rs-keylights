@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -13,6 +14,7 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
+from . import homes
 from .library import ArrangementRef
 from .psarc import Archive, ArchiveError
 
@@ -62,6 +64,22 @@ def tools_dir() -> Path:
 
 def cache_dir() -> Path:
     return Path.home() / "Library" / "Caches" / "rs-keylights" / "drums"
+
+
+def helper(tools: Path | None = None) -> Path:
+    """The decoder (and on the Mac the separator): drums-setup.sh's rs-stems-drums (on Linux, linux-setup.sh's); on
+    Linux without it, the Linux edition's Song Stems helper as rearmed-mods installs it (its home's stems/rs-stems),
+    which decodes the game's audio as the game does too."""
+    own = (tools or tools_dir()) / "rs-stems-drums"
+    if own.exists() or not homes.LINUX:
+        return own
+    installed = homes.rearmed_home() / "stems" / "rs-stems"
+    return installed if installed.exists() else own
+
+
+def song_stems_home() -> Path:
+    """Song Stems' folder (rearmed-mods'): its model, Demucs'."""
+    return homes.rearmed_home() / "stems"
 
 
 def _cache_file(ref: ArrangementRef, cache: Path | None = None) -> Path:
@@ -373,11 +391,22 @@ class DrumsError(Exception):
 
 
 def codebooks(game_dir: Path, out: Path) -> None:
-    """The codebook library (codebooks.bin: "RSCB", the count, each one's offset, the data) from the game's image."""
-    image = game_dir / "Rocksmith2014.app" / "Contents" / "Resources" / "Rocksmith2014.x86_64"
+    """The codebook library (codebooks.bin: "RSCB", the count, each one's offset, the data) from the game's image
+    (RS Re-ARMed's: on Linux, its image/ beside the game folder). On Linux without it, Song Stems' own copy (it
+    writes the same file from inside the game)."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    images = homes.game_image(game_dir)
+    image = next((i for i in images if i.exists()), images[0])
     try:
         data = image.read_bytes()
     except OSError as exc:
+        own = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "rs-rearmed" / "stems" / "codebooks.bin"
+        try:
+            if homes.LINUX and own.read_bytes()[:4] == b"RSCB":
+                shutil.copyfile(own, out)
+                return
+        except OSError:
+            pass
         raise DrumsError(f"Can't read the game's image ({image}): {exc}") from exc
     if hashlib.sha256(data).hexdigest() != IMAGE_SHA256:
         raise DrumsError("The game's image isn't the one known (another Rocksmith build): no codebooks")
@@ -454,13 +483,19 @@ def song_audio_file(ref: ArrangementRef, game_dir: Path) -> tuple[int | None, by
 DECODED, SEPARATED, TRANSCRIBED = 0.03, 0.68, 0.98
 TRANSCRIBING = 0.04  # seconds a second of song, about
 PROGRESS_EVERY = 0.25  # seconds between looks at how far a step is
+SETUP = "linux-setup.sh" if homes.LINUX else "drums-setup.sh"  # (what sets the tools up, here: the decoder...
+DRUMS_SETUP = "linux-setup.sh --drums" if homes.LINUX else SETUP  # ...and the drum transcriber)
 TASKPOLICY = Path("/usr/sbin/taskpolicy")
 
 
 def in_background(args: list[str]) -> list[str]:
     """A heavy tool's command (separating, transcribing) run at macOS's background priority: on Apple silicon only on
     the efficiency cores, so the game and the keyboard's timing keep the fast ones (and a fanless Mac stays cool).
-    Slower, out of the way."""
+    Slower, out of the way. On Linux, the idle scheduling class (chrt --idle: only CPU time no one else wants), else
+    nice 19."""
+    if homes.LINUX:
+        chrt = shutil.which("chrt")
+        return [chrt, "--idle", "0", *args] if chrt else ["nice", "-n", "19", *args]
     return [str(TASKPOLICY), "-c", "background", *args] if TASKPOLICY.exists() else args
 
 
@@ -490,12 +525,18 @@ def make(ref: ArrangementRef, beats: Sequence[float], game_dir: Path, tools: Pat
     from . import stems  # (it uses this module)
     import numpy as np
     tools = tools or tools_dir()
-    stems_home = stems_home or Path.home() / "Library" / "Application Support" / "RS Re-ARMed" / "stems"
-    helper, python = tools / "rs-stems-drums", tools / "venv" / "bin" / "python"
-    for needed, what in ((helper, "the drum separator"), (python, "the drum transcriber's Python"),
-                         (stems_home / "htdemucs_6s.mlmodelc", "Song Stems' model (rearmed-mods)")):
+    stems_home = stems_home or song_stems_home()
+    decoder, python = helper(tools), tools / "venv" / "bin" / "python"
+    split = stems.split_with(ref, parts_cache)  # (the better separator's first)
+    needs = [(decoder, "the drum separator"), (python, "the drum transcriber's Python")]
+    if not homes.LINUX:
+        needs.append((stems_home / "htdemucs_6s.mlmodelc", "Song Stems' model (rearmed-mods)"))
+    for needed, what in needs:
         if not needed.exists():
-            raise DrumsError(f"No {what} at {needed}: run tools/drums-setup.sh")
+            raise DrumsError(f"No {what} at {needed}: run tools/{DRUMS_SETUP}")
+    if homes.LINUX and not split:  # (Song Stems' Linux helper separates the guitar and bass alone)
+        raise DrumsError("On Linux a song's drum part is made from its parts: split it into them first "
+                         "(BS-RoFormer SW)")
     if not (tools / "codebooks.bin").exists():
         codebooks(game_dir, tools / "codebooks.bin")
     with tempfile.TemporaryDirectory(prefix="rs-keylights-drums-") as work_dir:
@@ -525,12 +566,11 @@ def make(ref: ArrangementRef, beats: Sequence[float], game_dir: Path, tools: Pat
 
         progress(0.0)
         say("decoding its audio")
-        run([str(helper), "decode", str(work / "song.wem"), str(work / "song.wav")], "Decoding the song")
+        run([str(decoder), "decode", str(work / "song.wem"), str(work / "song.wav")], "Decoding the song")
         progress(DECODED)
-        split = stems.split_with(ref, parts_cache)  # (the better separator's first)
         if not split:
             say("separating its drums")
-            run([str(helper), "separate", str(work / "song.wem"), "1", "drums", str(work / "rest.pcm")],
+            run([str(decoder), "separate", str(work / "song.wem"), "1", "drums", str(work / "rest.pcm")],
                 "Separating the drums", lambda _took: between(DECODED, SEPARATED, _ready(work / "rest.pcm")))
         with wave.open(str(work / "song.wav")) as w:
             rate, channels = w.getframerate(), w.getnchannels()
@@ -612,25 +652,26 @@ def decode(ref: ArrangementRef, game_dir: Path, out: Path, tools: Path | None = 
     """A song's audio decoded to a WAV file (16-bit, at its own rate), its time the chart's: drums-setup.sh's
     rs-stems-drums decodes it, as it does for a drum part (a few seconds)."""
     tools = tools or tools_dir()
-    helper = tools / "rs-stems-drums"
-    if not helper.exists():
-        raise DrumsError(f"No audio decoder at {helper}: run tools/drums-setup.sh")
+    decoder = helper(tools)
+    if not decoder.exists():
+        raise DrumsError(f"No audio decoder at {decoder}: run tools/{SETUP}")
     if not (tools / "codebooks.bin").exists():
         codebooks(game_dir, tools / "codebooks.bin")
     with tempfile.TemporaryDirectory(prefix="rs-keylights-audio-") as work_dir:
         wem = Path(work_dir) / "song.wem"
         wem.write_bytes(song_audio(ref, game_dir))
-        done = subprocess.run([str(helper), "decode", str(wem), str(out)], env={**os.environ, "RS_STEMS_CACHE": str(tools)},
+        done = subprocess.run([str(decoder), "decode", str(wem), str(out)], env={**os.environ, "RS_STEMS_CACHE": str(tools)},
                               capture_output=True, text=True)
     if done.returncode != 0 or not out.exists():
         raise DrumsError(f"Decoding the song failed: {(done.stdout + done.stderr).strip()[-300:]}")
 
 
 def can_decode(tools: Path | None = None) -> bool:
-    """Whether a song's audio can be decoded (decode): drums-setup.sh's decoder is there."""
-    return ((tools or tools_dir()) / "rs-stems-drums").exists()
+    """Whether a song's audio can be decoded (decode): drums-setup.sh's decoder is there (on Linux, linux-setup.sh's,
+    or Song Stems' own: helper)."""
+    return helper(tools).exists()
 
 
 def setup_done(tools: Path | None = None) -> bool:
     tools = tools or tools_dir()
-    return (tools / "rs-stems-drums").exists() and (tools / "venv" / "bin" / "python").exists()
+    return helper(tools).exists() and (tools / "venv" / "bin" / "python").exists()

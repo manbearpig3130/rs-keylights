@@ -1630,7 +1630,7 @@ def test_a_songs_drum_part_plays_along_on_the_drum_channel_and_making_one_says_w
     call(server, "/api/stop", {})
     call(server, "/api/drums", {"song": sid, "make": True})  # (no tools here: why, on the page)
     info = wait_for(lambda: gui.drums_info(sid), lambda d: d["error"] is not None)
-    assert "drums-setup.sh" in info["error"] and info["making"] is None and info["made"]  # (the one made stays)
+    assert drums.DRUMS_SETUP in info["error"] and info["making"] is None and info["made"]  # (the one made stays)
 
 
 def test_a_remote_has_a_songs_drum_part_as_one_more_arrangement(server):

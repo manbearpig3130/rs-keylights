@@ -100,6 +100,8 @@ def can_make(tools: Path | None = None, separator: str = DEMUCS) -> bool:
     if separator == ROFORMER:
         from . import roformer
         return roformer.ready(tools)
+    if homes.LINUX:  # (Song Stems' Linux helper separates the guitar and bass alone: BS-RoFormer SW there)
+        return False
     return _does((tools or drums.tools_dir()) / "rs-stems-drums")[0]
 
 
@@ -118,7 +120,7 @@ def make(ref: ArrangementRef, game_dir: Path, tools: Path | None = None, stems_h
                              kit_out=kit_out, melody=melody)
     import numpy as np
     tools = tools or drums.tools_dir()
-    stems_home = stems_home or Path.home() / "Library" / "Application Support" / "RS Re-ARMed" / "stems"
+    stems_home = stems_home or drums.song_stems_home()
     helper = tools / "rs-stems-drums"
     if not can_make(tools):
         raise StemsError("The song's parts need the separator rebuilt: run tools/drums-setup.sh")
