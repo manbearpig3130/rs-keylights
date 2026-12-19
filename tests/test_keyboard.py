@@ -1,4 +1,5 @@
 import threading
+import time
 
 import pytest
 from fake_rtmidi import fake_rtmidi  # noqa: F401 (a fixture)
@@ -332,25 +333,51 @@ def test_each_midi_client_made_is_deleted_once_its_done_with(fake_rtmidi):
     discard(FakeMidiOut())  # (a stand-in without a delete(): closed only)
 
 
-def test_a_midi_input_is_deleted_only_once_its_thread_stops_asking_for_messages(fake_rtmidi):
+def test_a_midi_input_is_deleted_only_once_its_thread_stops_asking_for_messages(fake_rtmidi, monkeypatch):
     fake_rtmidi.inputs = ["CASIO USB-MIDI"]
     port = midi_in(0.001)
     port.open_port(0)
     discard(port)
     assert fake_rtmidi.made[0].deleted and not fake_rtmidi.misused
     port = midi_in(0.001)
-    from_itself = threading.Event()
+    from_itself, inside = threading.Event(), threading.Event()
 
-    def heard(_event, _data=None):  # (a callback closing it: not waited for from its own thread, nor deleted)
-        port.delete()
-        from_itself.set()
+    def heard(_event, _data=None):  # (a callback closing it: not waited for from its own thread)
+        if not inside.is_set():
+            inside.set()
+            discard(port)
+            assert not fake_rtmidi.made[1].deleted  # (still asking: deleted by its thread as it ends)
+            from_itself.set()
 
     port.set_callback(heard)
     port.open_port(0)
     port._port.get_message = lambda: ([0x90, 60, 90], 0.0)
-    assert from_itself.wait(1) and not fake_rtmidi.made[1].deleted
-    discard(port)  # (from elsewhere, later: its thread stopped, deleted)
-    assert fake_rtmidi.made[1].deleted and not fake_rtmidi.misused
+    assert from_itself.wait(1) and _deleted(fake_rtmidi.made[1])
+    discard(port)  # (again, from elsewhere: nothing more to do)
+    assert not fake_rtmidi.misused
+
+    monkeypatch.setattr("rs_keylights.keyboard.STOP_WAIT", 0.01)
+    port, held, letting_go = midi_in(0.001), threading.Event(), threading.Event()
+
+    def held_up(_event, _data=None):  # (a remote's keys waiting for the page, say)
+        held.set()
+        letting_go.wait(2)
+
+    port.set_callback(held_up)
+    port.open_port(0)
+    port._port.get_message = lambda: ([0x90, 60, 90], 0.0)
+    assert held.wait(1)
+    discard(port)  # its thread not stopped within STOP_WAIT: not deleted yet...
+    assert not fake_rtmidi.made[2].deleted
+    letting_go.set()  # ...but by its thread, as it ends
+    assert _deleted(fake_rtmidi.made[2]) and not fake_rtmidi.misused
+
+
+def _deleted(client, wait: float = 1.0) -> bool:
+    end = time.monotonic() + wait
+    while not client.deleted and time.monotonic() < end:
+        time.sleep(0.001)
+    return client.deleted
 
 
 def test_the_midi_outputs_there_are_are_asked_of_one_client_kept(fake_rtmidi):
