@@ -5507,7 +5507,11 @@ def _play_show(keyboard: Keyboard, show: KeyShow, quit_: threading.Event, done: 
 
 
 def _bonjour_name() -> str | None:
-    """This Mac's name on the local network (NAME.local, as System Settings > Sharing shows it)."""
+    """This Mac's name on the local network (NAME.local, as System Settings > Sharing shows it). On Linux, its host
+    name's (NAME.local: Avahi's, where it runs; else the address alone answers)."""
+    if homes.LINUX:
+        name = socket.gethostname().split(".")[0]
+        return f"{name}.local" if name and name != "localhost" else None
     try:
         found = subprocess.run(["scutil", "--get", "LocalHostName"], capture_output=True, text=True, timeout=2)
     except (OSError, subprocess.SubprocessError):
