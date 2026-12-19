@@ -42,7 +42,9 @@ while [ $# -gt 0 ]; do
 done
 tools=${RS_KEYLIGHTS_DRUMS_TOOLS:-$HOME/Library/Application Support/rs-keylights/drums}
 split=${RS_KEYLIGHTS_SPLIT_DATA:-$HOME/.local/share/rs-keylights-split}
-rearmed=${RS_NATIVE_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/rs-rearmed}
+# (XDG's data folder only if it's absolute, as RS Re-ARMed's Linux program takes it; RS_NATIVE_HOME as it's given)
+case ${XDG_DATA_HOME:-} in /*) data=$XDG_DATA_HOME ;; *) data=$HOME/.local/share ;; esac
+rearmed=${RS_NATIVE_HOME:-$data/rs-rearmed}
 adtof_commit=85c192e78f716ea0b111cc8a5ee4a8f6a3a4f8a9
 
 [ "$(uname -s)" = Linux ] || { echo "This is for Linux: on the Mac, drums-setup.sh and roformer-setup.sh" >&2; exit 1; }
@@ -86,7 +88,7 @@ if [ "$drums" = 1 ]; then
 fi
 
 if [ "$desktop" = 1 ]; then
-    apps=${XDG_DATA_HOME:-$HOME/.local/share}/applications
+    apps=$data/applications
     mkdir -p "$apps"
     cp "$here/rs-keylights-icon.png" "$apps/rs-keylights.png"
     cat >"$apps/rs-keylights.desktop" <<EOF

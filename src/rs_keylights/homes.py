@@ -22,10 +22,12 @@ def rearmed_home() -> Path:
     """RS Re-ARMed's home: its game, mods, saves (steam/), logs and Song Stems' helper."""
     if not LINUX:
         return Path.home() / "Library" / "Application Support" / "RS Re-ARMed"
+    # (as the Linux program works it out, linux/src/main.c: RS_NATIVE_HOME as it's given, XDG_DATA_HOME only if
+    # it's absolute, as XDG says, else ~/.local/share; no ~ expanded in either, so the game's home is this one)
     if os.environ.get("RS_NATIVE_HOME"):
-        return Path(os.environ["RS_NATIVE_HOME"]).expanduser()
+        return Path(os.environ["RS_NATIVE_HOME"])
     data = os.environ.get("XDG_DATA_HOME")
-    return (Path(data).expanduser() if data else Path.home() / ".local" / "share") / "rs-rearmed"
+    return (Path(data) if data and data.startswith("/") else Path.home() / ".local" / "share") / "rs-rearmed"
 
 
 def rearmed_game_dir() -> Path:
@@ -45,5 +47,5 @@ def game_image(game_dir: Path) -> list[Path]:
 def riffloop_socket() -> Path:
     """Where riffloop listens on Linux: RS_RIFFLOOP_SOCKET, else riffloop.sock in RS Re-ARMed's home."""
     if os.environ.get(SOCKET_ENV):
-        return Path(os.environ[SOCKET_ENV]).expanduser()
+        return Path(os.environ[SOCKET_ENV])  # (as riffloop takes it: no ~ expanded)
     return rearmed_home() / "riffloop.sock"
