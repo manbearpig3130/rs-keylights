@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import hmac
+import io
 import ipaddress
 import json
 import math
@@ -1940,7 +1941,7 @@ class Gui:
                 pass
 
     def album_art(self, sid: str) -> bytes | None:
-        """A song's album art as PNG (its archive's texture, converted by macOS's sips), or None."""
+        """A song's album art as PNG (its archive's texture, converted: _png), or None."""
         with self._lock:
             if sid in self._art:
                 self._art.move_to_end(sid)
@@ -5460,6 +5461,20 @@ def _midi_outputs() -> list[str]:
 
 
 def _png(dds: bytes) -> bytes | None:
+    """A texture of the game's (DDS: DXT1 or DXT5 album art, 32-bit icons) as PNG, its size: by macOS's sips, or on
+    Linux by Pillow, in this process (its RGBA, as sips makes it). None if it can't be read."""
+    if homes.LINUX:
+        try:
+            from PIL import Image  # pyright: ignore[reportMissingImports]  (Linux's: the project's dependency there)
+        except ImportError:
+            return None
+        try:
+            with Image.open(io.BytesIO(dds), formats=["DDS"]) as texture:
+                out = io.BytesIO()
+                texture.convert("RGBA").save(out, "PNG")
+                return out.getvalue()
+        except (OSError, ValueError, NotImplementedError, Image.DecompressionBombError):
+            return None
     with tempfile.TemporaryDirectory(prefix="rs-keylights-art") as folder:
         source, target = Path(folder) / "art.dds", Path(folder) / "art.png"
         source.write_bytes(dds)

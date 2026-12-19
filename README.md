@@ -121,7 +121,7 @@ What's different from the Mac:
   asked first. Demucs isn't there: Song Stems' Linux helper separates only the guitar and bass.
 - **The parts** are kept as FLAC (up to about 20 MB a part for 4 minutes), not AAC, every sample as it was made.
 - **Audio devices** are PortAudio's: choose them again on the page.
-- **Not yet on Linux:** the Dock app, album art (it uses macOS's `sips`), and the DNAfx pedal (it needs a udev rule).
+- **Not yet on Linux:** the Dock app and the DNAfx pedal (it needs a udev rule).
 
 ## The page
 

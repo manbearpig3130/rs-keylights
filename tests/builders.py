@@ -156,11 +156,31 @@ def manifest(persistent_id: str, sng_name: str, name: str, song: str = "Song", a
     }}}}).encode()
 
 
-def song_archive(key: str, parts: dict[str, tuple[str, Song]], extra: dict | None = None, **names: str) -> bytes:
-    """parts: {part: (persistent id, Song)}; extra: more manifest attributes (album, year...)"""
-    files: dict[str, bytes] = {}
+def song_archive(key: str, parts: dict[str, tuple[str, Song]], extra: dict | None = None,
+                 more: dict[str, bytes] | None = None, **names: str) -> bytes:
+    """parts: {part: (persistent id, Song)}; extra: more manifest attributes (album, year...); more: more files"""
+    files: dict[str, bytes] = dict(more or {})
     for part, (persistent_id, song) in parts.items():
         files[f"songs/bin/macos/{key}_{part}.sng"] = sng(song)
         files[f"manifests/songs_dlc_{key}/{key}_{part}.json"] = manifest(
             persistent_id, f"{key}_{part}", part.capitalize(), song_key=key, extra=extra, **names)
     return psarc(files)
+
+
+def dds(width: int, height: int, fourcc: bytes, data: bytes) -> bytes:
+    """A DDS texture, as the game's are: DXT1 or DXT5 (fourcc, data its blocks), or b"" for 32-bit BGRA (data its
+    pixels, a row at a time), with no mipmaps."""
+    if fourcc:
+        flags, pitch, format_ = 0x81007, len(data), struct.pack("<2I4s5I", 32, 0x4, fourcc, 0, 0, 0, 0, 0)
+    else:
+        flags, pitch = 0x100F, width * 4
+        format_ = struct.pack("<2I4s5I", 32, 0x41, b"\0" * 4, 32, 0xFF0000, 0xFF00, 0xFF, 0xFF000000)
+    return (b"DDS " + struct.pack("<7I44x", 124, flags, height, width, pitch, 0, 0) + format_
+            + struct.pack("<5I", 0x1000, 0, 0, 0, 0) + data)
+
+
+def dxt1(top: int, bottom: int) -> bytes:
+    """A DXT1 block (4x4) of two RGB565 colours: its top two rows the first, its bottom two the second."""
+    first, second = max(top, bottom), min(top, bottom)  # (the first the greater: its four-colour mode)
+    rows = [0x00 if top == first else 0x55] * 2 + [0x55 if top == first else 0x00] * 2
+    return struct.pack("<HH4B", first, second, *rows)
