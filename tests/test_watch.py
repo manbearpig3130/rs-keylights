@@ -2472,3 +2472,23 @@ def test_a_split_and_its_drum_part_show_how_far_they_are_at_the_bottom_till_they
     clock.now = 5.0
     watch.step()
     assert watch._screen_shown[1] is None
+
+
+def test_a_launchkey_unplugged_as_its_taken_over_has_what_it_took_deleted(fake_rtmidi):
+    fake_rtmidi.outputs = ["Launchkey Mini MK4 25 DAW In", "Launchkey Mini MK4 25 MIDI In"]
+    fake_rtmidi.inputs = ["Launchkey Mini MK4 25 DAW Out", "Launchkey Mini MK4 25 MIDI Out"]
+
+    def gone(_message):
+        raise RuntimeError("MidiOutAlsa::sendMessage: error sending MIDI message to port.")
+    send = fake_rtmidi.MidiOut.send_message
+    fake_rtmidi.MidiOut.send_message = lambda self, message: gone(message)
+    watch = Watch(FakeGui(), clock=Clock())  # type: ignore[arg-type]
+    for _ in range(10):
+        watch.look()
+    assert watch.launchkey is None and not fake_rtmidi.live  # (each look's, deleted)
+    fake_rtmidi.MidiOut.send_message = send
+    watch.look()
+    assert watch.launchkey is not None and len(fake_rtmidi.live) == 3
+    watch._let_go()
+    watch._stop_looking()
+    assert not fake_rtmidi.live and not fake_rtmidi.misused
