@@ -442,6 +442,38 @@ def _default_midi_out() -> MidiOutputProtocol:
     return cast(MidiOutputProtocol, midi_out())
 
 
+class PortLister:
+    """The MIDI outputs (or inputs) there are, by name, asked of one python-rtmidi object kept for it from one call to
+    the next (any thread's): each made is one of the system's MIDI clients (on Linux, of the ALSA sequencer's few, see
+    discard), and a kept one's ports are the system's as they are now, ALSA's and CoreMIDI's alike (a device plugged
+    in later among them). Failing, it's deleted, and the next call makes another."""
+
+    def __init__(self, factory: Callable[[], Any]) -> None:
+        self._factory = factory
+        self._port: Any = None
+        self._lock = threading.Lock()
+
+    def __call__(self) -> list[str]:
+        with self._lock:
+            if self._port is None:
+                self._port = self._factory()
+            try:
+                return list(self._port.get_ports())
+            except BaseException:
+                discard(self._port)
+                self._port = None
+                raise
+
+    def close(self) -> None:
+        with self._lock:
+            if self._port is not None:
+                discard(self._port)
+                self._port = None
+
+
+midi_outputs = PortLister(_default_midi_out)  # the MIDI outputs there are (a keyboard's, a synth's)
+
+
 class Synth:
     """Another MIDI device sounding parts (a synth, say): their notes, bends and vibrato on its channel, with its own
     sound (no tones sent: it keeps the one it's on). The keyboard keeps their lights. Unplugged while it plays, its

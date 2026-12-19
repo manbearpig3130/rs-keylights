@@ -31,7 +31,7 @@ from urllib.parse import ParseResult, parse_qs, quote, urlparse
 
 from .follow import DEFAULT_OVERLAY_PORT, OverlayClient, PartsFor
 from .keyboard import (DEFAULT_CHANNEL, DEFAULT_PORT, MAX_LIT, NORMAL_VOLUME, PROGRAMS, Keyboard, KeyboardError,
-                       Synth, keyboard_name)
+                       Synth, keyboard_name, midi_outputs)
 from .library import NO_NOTES, ArrangementRef, SongIndex
 from .psarc import Archive, ArchiveError
 from .sevenzip import SevenZip
@@ -661,7 +661,7 @@ class Gui:
         self.keyboard_factory = keyboard_factory
         self.settings_file = settings_file or default_settings_file()
         self.overlay_port = overlay_port
-        self._list_ports = list_ports or _midi_outputs
+        self._list_ports = list_ports or midi_outputs
         self._other_follow = other_follow or _other_follow_running
         self._lock = threading.RLock()
         self._session: Playback | Following | None = None
@@ -5448,16 +5448,6 @@ def _audio_inputs() -> list[str]:
         return [str(d["name"]) for d in sounddevice.query_devices() if d["max_input_channels"] > 0]
     except Exception:  # (no audio)
         return []
-
-
-def _midi_outputs() -> list[str]:
-    import rtmidi
-
-    out = getattr(rtmidi, "MidiOut")()
-    try:
-        return list(out.get_ports())
-    finally:
-        del out
 
 
 def _png(dds: bytes) -> bytes | None:
