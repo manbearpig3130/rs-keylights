@@ -86,13 +86,18 @@
 // "..._Game" (LearnASong_Game, NonStopPlay_Game...), paused, "..._Pause"; keys how many keys are waiting to be
 // typed; and music the game's Music volume as it is (0 to 100, whoever set it; "-": not known yet, the answer
 // after has it). What it does goes to the game's log (logs/last-run.log).
+#ifdef __linux__
+#define _GNU_SOURCE  // (RTLD_DEFAULT, process_vm_readv)
+#endif
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <math.h>
 #include <dlfcn.h>
 #include <fcntl.h>
+#ifndef __linux__
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
+#endif
 #include <netinet/in.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -108,6 +113,9 @@
 #include <unistd.h>
 
 #include "rearmed_loader.h"
+#ifdef __linux__
+#include "linux/mach_compat.h"  // (Mach's memory calls, as rearmed-mods' Linux build has them)
+#endif
 
 #define LOG_PREFIX "[riffloop] "
 #define DEFAULT_PORT 9939
@@ -303,7 +311,11 @@ static int each_page(page_fn fn, void *user) {
 static int each_page_in(mach_vm_address_t lo, mach_vm_address_t hi, page_fn fn, void *user) {
     size_t page = vm_page_size;
     uint64_t *copy = mmap(NULL, page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+#ifdef __linux__
+    unsigned char *resident = malloc(SCAN_CHUNK / page);  // (Linux's mincore: unsigned)
+#else
     char *resident = malloc(SCAN_CHUNK / page);
+#endif
     int stopped = 0;
     if (copy == MAP_FAILED || !resident) {
         free(resident);
@@ -312,6 +324,17 @@ static int each_page_in(mach_vm_address_t lo, mach_vm_address_t hi, page_fn fn, 
     mach_vm_address_t region = lo;
     mach_vm_size_t size = 0;
     for (; !stopped && region < hi; region += size) {
+#ifdef __linux__
+        // (Linux's maps say nothing of what's resident: mincore, below, has that)
+        vm_region_basic_info_data_64_t info;
+        mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+        mach_port_t object;
+        if (mach_vm_region(mach_task_self(), &region, &size, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&info, &count,
+                           &object) != KERN_SUCCESS)
+            break;
+        if ((info.protection & (VM_PROT_READ | VM_PROT_WRITE)) != (VM_PROT_READ | VM_PROT_WRITE))
+            continue;
+#else
         vm_region_extended_info_data_t info;
         mach_msg_type_number_t count = VM_REGION_EXTENDED_INFO_COUNT;
         mach_port_t object;
@@ -321,6 +344,7 @@ static int each_page_in(mach_vm_address_t lo, mach_vm_address_t hi, page_fn fn, 
         if ((info.protection & (VM_PROT_READ | VM_PROT_WRITE)) != (VM_PROT_READ | VM_PROT_WRITE) ||
             !info.pages_resident)
             continue;
+#endif
         for (mach_vm_size_t from = 0; from < size && !stopped; from += SCAN_CHUNK) {
             size_t n = size - from < SCAN_CHUNK ? (size_t)(size - from) : SCAN_CHUNK;
             if (mincore((void *)(uintptr_t)(region + from), n, resident) != 0)
