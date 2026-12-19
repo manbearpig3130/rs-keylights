@@ -295,7 +295,11 @@ def load_toolkit() -> tuple[Any, Any, Any, Any, int]:
             gi.require_version("Gdk", gtk)
         except ValueError:
             continue
-        from gi.repository import Gdk, GLib, Gtk
+        from gi.repository import GLib
+        GLib.set_prgname(APP_ID)  # (X11's WM_CLASS, the menu entry's StartupWMClass: before GDK 3's import starts it)
+        from gi.repository import Gdk, Gtk
+        if gtk == "3.0":
+            Gdk.set_program_class(APP_ID)  # (else GDK 3's is the name with a capital: Io.github.…)
         web = __import__("gi.repository." + name, fromlist=[name])
         return Gtk, Gdk, web, GLib, int(gtk[0])
     raise ValueError("neither GTK 4 with WebKitGTK 6.0 nor GTK 3 with WebKit2GTK 4.1 is installed")
@@ -319,7 +323,6 @@ def run(given: Sequence[str]) -> int:
         return 1
     from gi.repository import Gio
 
-    GLib.set_prgname(APP_ID)  # (X11's WM_CLASS: the menu entry's StartupWMClass)
     GLib.set_application_name(TITLE)
     gtk4 = major == 4
     args = gui_args(given)
