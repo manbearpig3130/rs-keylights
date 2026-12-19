@@ -151,15 +151,19 @@ class Launchkey:
             if keys_in is not None:
                 discard(keys_in)
             self._keys_in = None
-        for message in (DAW_MODE, FEATURE_CONTROLS, DAW_PADS, TRANSPORT_ENCODERS):
-            self._send(message)
-        self._send([*self._sysex, 0x04, STATIONARY, THREE_LINES, 0xF7])
-        self._send([*self._sysex, 0x04, TEMPORARY, THREE_LINES, 0xF7])
-        for target in ENCODER_TARGETS:  # no display of its own when they turn (a 0, in relative mode): the host's
-            # (bits 5 and 6 clear: not on change or touch)
-            self._send([*self._sysex, 0x04, target, THREE_LINES, 0xF7])
-        self._send([*self._sysex, 0x06, TRANSPORT_NAME, 0, *_screen_text("Tones"), 0xF7])
-        self._send(ASK_SCALE_MODE)  # its answer comes as when the Scale button is pressed
+        try:
+            for message in (DAW_MODE, FEATURE_CONTROLS, DAW_PADS, TRANSPORT_ENCODERS):
+                self._send(message)
+            self._send([*self._sysex, 0x04, STATIONARY, THREE_LINES, 0xF7])
+            self._send([*self._sysex, 0x04, TEMPORARY, THREE_LINES, 0xF7])
+            for target in ENCODER_TARGETS:  # no display of its own when they turn (a 0, in relative mode): the host's
+                # (bits 5 and 6 clear: not on change or touch)
+                self._send([*self._sysex, 0x04, target, THREE_LINES, 0xF7])
+            self._send([*self._sysex, 0x06, TRANSPORT_NAME, 0, *_screen_text("Tones"), 0xF7])
+            self._send(ASK_SCALE_MODE)  # its answer comes as when the Scale button is pressed
+        except BaseException:  # (unplugged as it's taken over: what it took given back and deleted, looked for again)
+            self.close()
+            raise
         return True
 
     def close(self) -> None:
