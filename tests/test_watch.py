@@ -1,5 +1,7 @@
 import math
 
+from fake_rtmidi import fake_rtmidi  # noqa: F401 (a fixture)
+
 import rs_keylights.watch as watch_module
 
 from rs_keylights.bitmap import (arrangements_picture, keys_picture, lyrics_picture, mixer_picture, parts_picture,
@@ -935,6 +937,28 @@ def test_it_lets_go_of_a_launchkey_unplugged_and_finds_it_again():
     gui.settings["launchkey"] = False
     watch.look()
     assert watch.launchkey is None and watch.status == "off"
+
+
+def test_looking_for_a_launchkey_takes_two_midi_clients_however_long_it_goes_on(fake_rtmidi):
+    """Its look every LOOK_EVERY keeps what looked last time (on Linux, the ALSA sequencer has 64 clients for every
+    program: two each look had them all taken in a minute), and everything it had is deleted once it's gone."""
+    gui = FakeGui()
+    watch = Watch(gui, clock=Clock())  # type: ignore[arg-type]  (a real Launchkey's, python-rtmidi a stand-in's)
+    for _ in range(100):
+        watch.look()
+    assert watch.status == "not found" and len(fake_rtmidi.made) == 2 and len(fake_rtmidi.live) == 2
+    fake_rtmidi.outputs = ["Launchkey Mini MK4 25 DAW In", "Launchkey Mini MK4 25 MIDI In"]  # plugged in
+    fake_rtmidi.inputs = ["Launchkey Mini MK4 25 DAW Out", "Launchkey Mini MK4 25 MIDI Out"]
+    watch.look()
+    assert watch.status == "Launchkey Mini MK4 25 DAW In"
+    assert [c.kind for c in fake_rtmidi.live] == ["out", "in", "in"]  # (the looks', opened; its keys' input)
+    fake_rtmidi.outputs, fake_rtmidi.inputs = [], []  # unplugged: its clients deleted, and looked for again
+    for _ in range(100):
+        watch.look()
+    assert watch.status == "not found" and len(fake_rtmidi.made) == 5 and len(fake_rtmidi.live) == 2
+    gui.settings["launchkey"] = False  # (not wanted: no looks, what looked deleted)
+    watch.look()
+    assert not fake_rtmidi.live and not fake_rtmidi.misused
 
 
 def test_the_right_column_plays_follows_and_moves_through_the_song():

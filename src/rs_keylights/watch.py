@@ -437,6 +437,7 @@ class Watch:
         self._clock = clock
         self._sleep = sleep
         self.launchkey: Launchkey | None = None
+        self._looking: Launchkey | None = None  # looking for one, kept from look to look (Launchkey.open)
         self.scale_view = False  # its own Scale mode is on (its Scale button): the pads show the song's scale
         self.mode = "parts"  # what the knobs and pads are on: "parts" (the arrangements and its keys) or "playback"
         self.field = 0  # the tones knobs 1 to 6 step through (one of FIELDS)
@@ -625,14 +626,18 @@ class Watch:
         if self.launchkey is not None and (not wanted or not self.launchkey.connected()):
             self._let_go()
         if self.launchkey is None and wanted:
-            launchkey = self._factory()
+            launchkey = self._looking or self._factory()
+            self._looking = launchkey
             try:
                 found = launchkey.open()
             except Exception:  # a port that went away while opening it: try again later
                 found = False
             if found:
+                self._looking = None
                 launchkey.on_keys = self.gui.play_keys  # at once, on its MIDI thread
                 self.launchkey, self._drawn, self._screen_shown, self._next_info = launchkey, {}, None, 0.0
+        elif not wanted:
+            self._stop_looking()
 
     def _run(self) -> None:
         next_look = 0.0
@@ -645,6 +650,16 @@ class Watch:
                 self._sleep(TICK)
         finally:
             self._let_go()
+            self._stop_looking()
+
+    def _stop_looking(self) -> None:
+        """What looked for a Launchkey deleted (not wanted, or the page stopping)."""
+        looking, self._looking = self._looking, None
+        if looking is not None:
+            try:
+                looking.close()
+            except Exception:  # (nothing to give back)
+                pass
 
     def _let_go(self) -> None:
         if self.launchkey is not None:
