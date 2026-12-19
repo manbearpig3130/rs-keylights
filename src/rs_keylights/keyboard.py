@@ -604,7 +604,10 @@ class PolledMidiIn:
         self._callback: Callable[..., None] | None = None
         self._data: object = None
         self._quit: threading.Event | None = None
-        self._thread: threading.Thread | None = None  # asking for messages (until it's seen to have stopped)
+        self._thread: threading.Thread | None = None  # asking for messages
+        self._lock = threading.Lock()  # (its port closed or deleted, by its owner or its thread)
+        self._asking = 0  # its threads still asking for messages (not yet ended)
+        self._deleting = False  # asked to be deleted: by whichever ends last, its owner or its thread
 
     def get_ports(self) -> list[str]:
         return list(self._port.get_ports())
@@ -615,44 +618,58 @@ class PolledMidiIn:
     def open_port(self, port: int = 0, name: str | None = None) -> None:
         self._port.open_port(port, name)
         self._quit = quit_ = threading.Event()
+        with self._lock:
+            self._asking += 1
         self._thread = threading.Thread(target=self._listen, args=(quit_,), name="rs-keylights MIDI in", daemon=True)
         self._thread.start()
 
     def close_port(self) -> None:
         self._stop()
-        self._port.close_port()
+        with self._lock:
+            if self._port is not None:
+                self._port.close_port()
 
     def delete(self) -> None:
-        """Its client deleted at once (python-rtmidi's delete(), see discard), once its thread has stopped asking for
-        messages: never while it may still (a deleted one used crashes the program); kept, then, as before."""
+        """Its client deleted (python-rtmidi's delete(), see discard) once its thread has stopped asking for messages,
+        never while it may still (a deleted one used crashes the program): at once if it stops within STOP_WAIT, else
+        by the thread itself as it ends (closed from its own callback, or one held up in it)."""
+        self._stop()
+        with self._lock:
+            self._deleting = True
+            if self._asking == 0:
+                self._delete()
+
+    def _delete(self) -> None:
         delete = getattr(self._port, "delete", None)
-        if self._stop() and callable(delete):
+        if callable(delete):
             delete()
             self._port = None
 
-    def _stop(self) -> bool:
-        """Its thread told to stop and waited for, a little (not from that thread: a callback closing it): whether
-        it has stopped."""
+    def _stop(self) -> None:
+        """Its thread told to stop and waited for, a little (not from that thread: a callback closing it)."""
         if self._quit is not None:
             self._quit.set()
             self._quit = None
         thread = self._thread
         if thread is not None and thread is not threading.current_thread():
             thread.join(STOP_WAIT)
-        if thread is not None and not thread.is_alive():
-            self._thread = None
-        return self._thread is None
 
     def _listen(self, quit_: threading.Event) -> None:
-        while not quit_.is_set():
-            event = self._port.get_message()
-            if event is None:
-                time.sleep(self._every)
-            elif self._callback is not None:
-                try:
-                    self._callback(event, self._data)
-                except Exception:  # as a callback's would be: the next message goes on
-                    pass
+        try:
+            while not quit_.is_set():
+                event = self._port.get_message()
+                if event is None:
+                    time.sleep(self._every)
+                elif self._callback is not None:
+                    try:
+                        self._callback(event, self._data)
+                    except Exception:  # as a callback's would be: the next message goes on
+                        pass
+        finally:
+            with self._lock:
+                self._asking -= 1
+                if self._deleting and self._asking == 0:
+                    self._delete()
 
 
 def midi_in(every: float = LISTEN_EVERY) -> MidiInputProtocol:
