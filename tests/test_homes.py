@@ -17,6 +17,12 @@ def test_rs_rearmeds_home_on_the_mac_and_on_linux(monkeypatch, tmp_path):
     assert homes.rearmed_home() == Path.home() / ".local" / "share" / "rs-rearmed"
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     assert homes.rearmed_game_dir() == tmp_path / "data" / "rs-rearmed" / "game"
+    for data in ("relative", "~/data"):  # (not absolute: the Linux program's ~/.local/share, so this one's too)
+        monkeypatch.setenv("XDG_DATA_HOME", data)
+        assert homes.rearmed_home() == Path.home() / ".local" / "share" / "rs-rearmed"
+    monkeypatch.setenv("RS_NATIVE_HOME", "~/home")  # (as it's given: the program expands no ~)
+    assert homes.rearmed_home() == Path("~/home")
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("RS_NATIVE_HOME", str(tmp_path / "home"))  # (the game's own: wins)
     assert homes.rearmed_home() == tmp_path / "home"
     assert homes.game_image(tmp_path / "home" / "game")[1] == tmp_path / "home" / "image" / "Rocksmith2014_x64_decrypted"
