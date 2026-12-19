@@ -2752,3 +2752,28 @@ def test_on_linux_a_phones_link_names_this_computer_by_its_host_name(monkeypatch
     assert gui_module._bonjour_name() == "arch-pc.local"  # (no scutil there)
     monkeypatch.setattr(socket, "gethostname", lambda: "localhost")
     assert gui_module._bonjour_name() is None
+
+
+JSC = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc"  # (the Mac's own)
+
+
+def test_the_pages_script_parses(tmp_path):
+    import re
+    import shutil
+    import subprocess
+    from importlib.resources import files
+    from pathlib import Path
+    # (one <script>: a name declared twice in it, and none of the page runs, on the Mac as on Linux)
+    page = files("rs_keylights").joinpath("gui.html").read_text()
+    scripts = re.findall(r"<script>\n(.*?)</script>", page, re.S)
+    assert len(scripts) == 1
+    script = tmp_path / "gui.js"
+    script.write_text(scripts[0])
+    if shutil.which("node"):
+        checked = subprocess.run(["node", "--check", str(script)], capture_output=True, text=True)
+    elif Path(JSC).exists():
+        checked = subprocess.run([JSC, "-e", f"checkSyntax({json.dumps(str(script))})"], capture_output=True,
+                                 text=True)
+    else:
+        pytest.skip("no JavaScript parser here (node, or the Mac's jsc)")
+    assert checked.returncode == 0, checked.stdout + checked.stderr

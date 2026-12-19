@@ -4644,10 +4644,10 @@ function renderAudioCard(s) {
     return option;
   }));
   // (its summary says how songs split: the separator, in the section, and where; Split into parts beside it)
-  $("splitServerSaid").textContent = `Splitting with ${name(chosen)}` + (chosen !== "roformer" || !server ? ` on ${here()}` :
+  $("splitServerSaid").textContent = `Splitting with ${name(chosen)}` + (chosen !== "roformer" || !server ? ` on ${thisHost()}` :
     server.ok === null ? ` on ${server.url}: connecting…` :
     server.ok ? ` on ${server.url}: ${server.device}` + (server.waiting ? `, ${server.waiting} waiting` : "") :
-    ` on ${server.url}: not responding, using ${here()}`);
+    ` on ${server.url}: not responding, using ${thisHost()}`);
   $("splitServerNote").textContent = server && server.error ? server.error : "";
   $("splitServerForget").hidden = !server;
   if (document.activeElement !== $("splitServerUrl")) $("splitServerUrl").value = server ? server.url : "";
@@ -5090,7 +5090,7 @@ $("audioDevice").addEventListener("click", (e) => e.preventDefault());  // (in i
 const HERE = {LEAD: 0.25, LATE: 0.04, EARLY: 0.25, WINDOW: 10, RESYNC: 0.03, SPAN: 2048, RETRY: 2000, HEADER: 28};
 let onMac = true;  // (the page on the Mac itself: no 🎧, its sound is the Mac's)
 let onLinux = false;  // (rs-keylights on Linux: "this computer", and its setup, linux-setup.sh)
-const here = () => onLinux ? "this computer" : "this Mac";
+const thisHost = () => onLinux ? "this computer" : "this Mac";  // (where songs are split: not here, the listening)
 const setupFor = (mac, linux = "") => onLinux ? `tools/linux-setup.sh${linux}` : mac;  // (the setup that does it)
 let here = null;  // listening: {ctx, abort, gains, lanes, offset, arrivals, sents, delay, heard, error}
 let hereKeysInput = null, hereArmed = false;
