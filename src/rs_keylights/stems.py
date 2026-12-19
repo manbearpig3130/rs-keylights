@@ -49,6 +49,12 @@ class StemsError(Exception):
     pass
 
 
+def offered() -> tuple[str, ...]:
+    """The separators a song can be split with here: on Linux BS-RoFormer SW alone (Song Stems' Linux helper
+    separates the guitar and bass, not every part)."""
+    return (ROFORMER,) if homes.LINUX else SEPARATORS
+
+
 def cache_dir() -> Path:
     return Path.home() / "Library" / "Caches" / "rs-keylights" / "stems"
 

@@ -41,7 +41,7 @@ from .parts import (CHANNELS_USED_UP, DRUMS, DrumVoices, Part, PlanCache, Planne
 from .player import Track, squeal_bends
 from .priority import settle
 from .session import Following, Playback
-from . import chartsync, favorites, gameparts, gamestems, melody, sides, splitserver, stems, tonecheck, warmup
+from . import chartsync, favorites, gameparts, gamestems, homes, melody, sides, splitserver, stems, tonecheck, warmup
 from .listeners import Broadcast, InputTap, ListeningPage
 from .songaudio import SongAudio, song_samples
 from .listen import BASS_LOWEST, DEVICE as GUITAR_INPUT, LOWEST, Listener, OnsetListener
@@ -2303,7 +2303,8 @@ class Gui:
                 "progress": making.get("progress"), "waiting": bool(making.get("making") and making.get("waiting")),
                 "error": making.get("error"), "can": can[chosen], "can_by": can,
                 "names": list(self._part_names(ref, which)),
-                "separators": [{"id": s, "name": stems.SEPARATOR_NAMES[s]} for s in stems.SEPARATORS],
+                "separators": [{"id": s, "name": stems.SEPARATOR_NAMES[s]} for s in stems.SEPARATORS
+                               if s in stems.offered() or s in split or s == chosen],
                 "server": self.split_server_info()}
 
     # A split server: BS-RoFormer SW on another computer's NVIDIA GPU (splitserver)
@@ -5761,7 +5762,8 @@ class _Handler(BaseHTTPRequestHandler):
             elif url.path == "/api/settings":
                 self._json(200, {**gui.get_settings(), "lan": bool(self._server.lan_key),
                                  "phone": self._server.phone_urls(),
-                                 "on_mac": self._server.trusted(self.client_address[0])})  # (the page on this Mac)
+                                 "on_mac": self._server.trusted(self.client_address[0]),  # (the page on this Mac)
+                                 "platform": "linux" if homes.LINUX else "mac"})  # (its wording, its setups')
             elif url.path == "/api/listen":
                 self._listen(gui, parse_qs(url.query).get("keys", ["0"])[0] == "1")
             else:

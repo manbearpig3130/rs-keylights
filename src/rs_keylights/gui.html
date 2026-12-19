@@ -1142,9 +1142,9 @@
       <h3>Stem separation<button type="button" class="info" aria-label="About stem separation"></button><span
         class="info-text">How songs are split into stems (drums, bass, guitar, vocals, keys and other). BS-RoFormer SW
         gives the cleanest stems; Demucs is quicker. To run BS-RoFormer SW on another computer's NVIDIA GPU, many times
-        faster than on the Mac, start <code>tools/rs-keylights-split-server.py</code> there (it installs itself on first
-        run), then enter the address and key it prints. If the server doesn't respond, songs are split on this Mac
-        instead. Its console output shows in the Song Audio card.</span></h3>
+        faster than on <span class="hereName">the Mac</span>, start <code>tools/rs-keylights-split-server.py</code> there
+        (it installs itself on first run), then enter the address and key it prints. If the server doesn't respond,
+        songs are split on <span class="hereName">this Mac</span> instead. Its console output shows in the Song Audio card.</span></h3>
       <div class="audio-grid">
         <label for="audioSeparator">Separator</label>
         <select id="audioSeparator" class="audio-wide" title="The model that splits songs into stems (and whose stems play)"></select>
@@ -4513,7 +4513,7 @@ function drawSong() {
   renderMelodyButton(s);
   $("exportAudio").disabled = !s.audio_export;
   $("exportAudio").title = s.audio_export ? "Export the song's audio as a WAV file, aligned with the MIDI file (place both at the start of a project)" :
-    "Requires the drum tools to decode the audio: run tools/drums-setup.sh";
+    `Requires the drum tools to decode the audio: run ${setupFor("tools/drums-setup.sh")}`;
   for (const c of liveCards) c.render(s, f);
   renderDrumsCard(s);
   renderLyricsCard(s);
@@ -4624,7 +4624,7 @@ function renderAudioCard(s) {
     d.made && d.by === chosen ? "" :  // (its parts' sliders say it all)
     d.made ? `Playing ${name(d.by)}'s stems (split again with ${name(chosen)} to use its own).` :
     d.can ? "Split the song into stems to set the drums, bass, guitar, vocals, keys and other parts' volumes separately." :
-    chosen === "roformer" ? "To split songs with BS-RoFormer SW, run tools/roformer-setup.sh in the rs-keylights folder." :
+    chosen === "roformer" ? `To split songs with BS-RoFormer SW, run ${setupFor("tools/roformer-setup.sh")} in the rs-keylights folder.` :
     "To split songs into stems, run tools/drums-setup.sh again.";
   if (d.error) $("audioPartsNote").textContent = `Split failed: ${d.error}`;
   const sides = d.made && d.sides && d.sides.state;  // (its lead and rhythm guitars apart: a beta feature)
@@ -4644,10 +4644,10 @@ function renderAudioCard(s) {
     return option;
   }));
   // (its summary says how songs split: the separator, in the section, and where; Split into parts beside it)
-  $("splitServerSaid").textContent = `Splitting with ${name(chosen)}` + (chosen !== "roformer" || !server ? " on this Mac" :
+  $("splitServerSaid").textContent = `Splitting with ${name(chosen)}` + (chosen !== "roformer" || !server ? ` on ${here()}` :
     server.ok === null ? ` on ${server.url}: connecting…` :
     server.ok ? ` on ${server.url}: ${server.device}` + (server.waiting ? `, ${server.waiting} waiting` : "") :
-    ` on ${server.url}: not responding, using this Mac`);
+    ` on ${server.url}: not responding, using ${here()}`);
   $("splitServerNote").textContent = server && server.error ? server.error : "";
   $("splitServerForget").hidden = !server;
   if (document.activeElement !== $("splitServerUrl")) $("splitServerUrl").value = server ? server.url : "";
@@ -4658,9 +4658,11 @@ function renderAudioCard(s) {
   split.textContent = madeBy.includes(chosen) ? "Split again" : "Split into stems";
   split.disabled = d.making || !d.can;
   split.title = !d.can ? (chosen === "roformer" ?
-      "BS-RoFormer SW isn't installed: run tools/roformer-setup.sh in the rs-keylights folder" :
+      `BS-RoFormer SW isn't installed: run ${setupFor("tools/roformer-setup.sh")} in the rs-keylights folder` :
       "The separator needs reinstalling: run tools/drums-setup.sh in the rs-keylights folder") :
     chosen === "roformer" && there ? `Split with BS-RoFormer SW on ${server.url}: the cleanest stems, quickly` :
+    chosen === "roformer" && onLinux ? "Split with BS-RoFormer SW on this computer (its NVIDIA GPU, else the CPU, " +
+      "many times slower): the cleanest stems (in the background)" :
     chosen === "roformer" ? "Split with BS-RoFormer SW on this Mac's GPU: the cleanest stems, taking a little longer " +
       "than the song itself (in the background)" :
     "Split with Demucs: faster (a minute or two), with rougher stems";
@@ -4872,7 +4874,7 @@ function drumsBlock(s) {
   make.innerHTML = DRUM;
   make.setAttribute("aria-label", d.made ? "Transcribe the drums again" : "Transcribe a drum part");
   make.disabled = !!d.making || !d.tools;
-  make.title = !d.tools ? "The tools aren't there yet: run tools/drums-setup.sh in rs-keylights' folder" :
+  make.title = !d.tools ? `The tools aren't there yet: run ${setupFor("tools/drums-setup.sh", " --drums")} in rs-keylights' folder` :
     `${d.made ? "Transcribe the drums again" : "Transcribe a drum part"} from the song's audio (about a minute, in ` +
     "the background)";
   make.addEventListener("click", (e) => { e.preventDefault(); send({make: true}); });
@@ -4889,7 +4891,8 @@ function drumsBlock(s) {
   if (d.error || !d.tools) {
     const note = document.createElement("div");
     note.className = "muted small";
-    note.textContent = d.error ? `Transcription failed: ${d.error}` : "To transcribe drum parts, run tools/drums-setup.sh first.";
+    note.textContent = d.error ? `Transcription failed: ${d.error}` :
+      `To transcribe drum parts, run ${setupFor("tools/drums-setup.sh", " --drums")} first.`;
     block.append(note);
   }
   clearTimeout(drumsPoll);  // (being made: its step, until it's done)
@@ -5057,16 +5060,18 @@ function showOptions() {
     $("audioOn").classList.toggle("primary", on);  // (red while it's on, as Follow Rocksmith is while following)
     $("audioOn").disabled = !playOptions.audio_there;
     $("audioOn").title = !playOptions.audio_there ?
-      "Playing the song's audio requires the drum tools (tools/drums-setup.sh)" :
+      `Playing the song's audio requires the drum tools (${setupFor("tools/drums-setup.sh")})` :
       playOptions.audio_error ? `The song's audio couldn't play: ${playOptions.audio_error}` :
       on ? "Stop the song's original audio" :
-      "Play the song's original audio from the Mac (pitch is preserved when slowed down; off each time rs-keylights starts)";
+      `Play the song's original audio from ${onLinux ? "this computer" : "the Mac"} (pitch is preserved when slowed ` +
+      "down; off each time rs-keylights starts)";
     if (document.activeElement !== $("audioVolume")) $("audioVolume").value = String(playOptions.audio_volume);
     $("audioVolumeShown").textContent = `${$("audioVolume").value}%`;
     const chosen = playOptions.audio_device;
     const outputs = playOptions.audio_outputs || [];
     const listed = chosen && !outputs.includes(chosen) ? [chosen, ...outputs] : outputs;
-    $("audioDevice").innerHTML = '<option value="" title="macOS\'s own, as the Sound settings have it">' +
+    $("audioDevice").innerHTML = (onLinux ? '<option value="" title="The system\'s own (PortAudio\'s default)">' :
+      '<option value="" title="macOS\'s own, as the Sound settings have it">') +
       "Default output</option>" + listed.map((d) => `<option>${esc(d)}</option>`).join("");
     $("audioDevice").value = chosen || "";
   }
@@ -5084,6 +5089,9 @@ $("audioDevice").addEventListener("click", (e) => e.preventDefault());  // (in i
 // (the Mac's 🎵 is apart), kept in this browser; the cards here drawn that much later too, to go with what's heard
 const HERE = {LEAD: 0.25, LATE: 0.04, EARLY: 0.25, WINDOW: 10, RESYNC: 0.03, SPAN: 2048, RETRY: 2000, HEADER: 28};
 let onMac = true;  // (the page on the Mac itself: no 🎧, its sound is the Mac's)
+let onLinux = false;  // (rs-keylights on Linux: "this computer", and its setup, linux-setup.sh)
+const here = () => onLinux ? "this computer" : "this Mac";
+const setupFor = (mac, linux = "") => onLinux ? `tools/linux-setup.sh${linux}` : mac;  // (the setup that does it)
 let here = null;  // listening: {ctx, abort, gains, lanes, offset, arrivals, sents, delay, heard, error}
 let hereKeysInput = null, hereArmed = false;
 const hereWanted = () => !onMac && !!store.get("rsk.here", false);
@@ -5292,6 +5300,8 @@ function showHere() {
 // listening)
 function showHereInputs(s) {
   onMac = !!s.on_mac;
+  onLinux = s.platform === "linux";
+  if (onLinux) for (const name of document.querySelectorAll(".hereName")) name.textContent = "this computer";
   hereKeysInput = s.keys_input || null;
   const counts = s.input_channels || {}, chosen = hereKeysInput ? JSON.stringify(hereKeysInput) : "";
   const options = [["", "(not set)"]];
