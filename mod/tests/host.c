@@ -1,7 +1,10 @@
 // Stands in for the game for riffloop: it has the runtime's hook functions (by name; built with BY_ADDRESS, by
 // address only, as the 1.3.0 release), loads the mod, and calls its hooks as the game would: Riff Repeater's speed
 // asked for (the playback controller in rbx), and frames. Commands go to the mod over UDP, as rs-keylights sends
-// them. Prints what it checks; exits 1 on a failure.
+// them (on Linux over a unix datagram socket, RS_RIFFLOOP_SOCKET). Prints what it checks; exits 1 on a failure.
+#ifdef __linux__
+#define _GNU_SOURCE
+#endif
 #include <arpa/inet.h>
 #include <dlfcn.h>
 #include <netinet/in.h>
@@ -10,8 +13,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/un.h>
+#endif
 
 typedef int (*pre_fn)(void *c, void *user);
 typedef void (*post_fn)(void *c, void *user);
@@ -195,13 +202,32 @@ static void on_screen(const char *name) {
     }
 }
 
+#ifdef __linux__
+// A client of the mod's socket, as rs-keylights' is: bound to a name of its own (autobound), connected to the path
+static int client(void) {
+    int fd = socket(AF_UNIX, SOCK_DGRAM, 0);
+    struct sockaddr_un to = {.sun_family = AF_UNIX}, me = {.sun_family = AF_UNIX};
+    snprintf(to.sun_path, sizeof to.sun_path, "%s", getenv("RS_RIFFLOOP_SOCKET"));
+    bind(fd, (struct sockaddr *)&me, sizeof(sa_family_t));
+    connect(fd, (struct sockaddr *)&to, sizeof to);
+    return fd;
+}
+#endif
+
 static void send_command(const char *text, char *reply, size_t size) {
+#ifdef __linux__
+    int fd = client();
+    struct timeval wait = {2, 0};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait);
+    send(fd, text, strlen(text), 0);
+#else
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
     struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons(atoi(getenv("RS_RIFFLOOP_PORT"))),
                              .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
     struct timeval wait = {2, 0};
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait);
     sendto(fd, text, strlen(text), 0, (struct sockaddr *)&to, sizeof to);
+#endif
     ssize_t n = recv(fd, reply, size - 1, 0);
     reply[n > 0 ? n : 0] = 0;
     close(fd);
@@ -242,10 +268,26 @@ int main(int argc, char **argv) {
     rc_slide = (uintptr_t)g_globals - 0x1018e0000;  // (before it's loaded: it reads it as it starts)
     *(uintptr_t *)(g_game_object + 0x28) = (uintptr_t)g_game_data;
     *(uintptr_t *)(g_game_data + 0x20) = (uintptr_t)g_settings;
-    if (argc != 2 || !dlopen(argv[1], RTLD_NOW | RTLD_GLOBAL)) {
-        fprintf(stderr, "usage: riffloop_host riffloop.dylib (%s)\n", dlerror());
+#ifdef __linux__
+    const char *sock_path = getenv("RS_RIFFLOOP_SOCKET");
+    struct stat st;
+    ino_t stale_ino = 0;
+    if (sock_path) {  // (a socket left there by a run before, nothing listening on it: replaced)
+        int stale = socket(AF_UNIX, SOCK_DGRAM, 0);
+        struct sockaddr_un at = {.sun_family = AF_UNIX};
+        snprintf(at.sun_path, sizeof at.sun_path, "%s", sock_path);
+        unlink(sock_path);
+        bind(stale, (struct sockaddr *)&at, sizeof at);
+        close(stale);
+        stale_ino = lstat(sock_path, &st) == 0 ? st.st_ino : 0;
+    }
+#endif
+    void *mod;
+    if (argc != 2 || !(mod = dlopen(argv[1], RTLD_NOW | RTLD_GLOBAL))) {
+        fprintf(stderr, "usage: riffloop_host riffloop.dylib|riffloop.so (%s)\n", dlerror());
         return 2;
     }
+    (void)mod;  // (on Linux, its stop and start called: below)
     char reply[4096];
     static unsigned char ctl[0x600];
     static song_t song, other;
@@ -792,5 +834,43 @@ int main(int argc, char **argv) {
 
     send_command("dance", reply, sizeof reply);
     check(!strncmp(reply, "riffloop error", 14), "so is what isn't a command");
+
+#ifdef __linux__
+    // A unix datagram's sent only when there's room for it: a client that never reads stops nothing
+    check(stale_ino && lstat(sock_path, &st) == 0 && S_ISSOCK(st.st_mode) && st.st_ino != stale_ino,
+          "a socket left there by a run before: replaced (and listened on, above)");
+    int deaf = client();
+    for (int i = 0; i < 200; i++)
+        send(deaf, "status", 6, MSG_DONTWAIT);
+    usleep(300000);
+    send_command("status", reply, sizeof reply);
+    check(!strncmp(reply, "riffloop hook=1", 15), "200 asks not read: another client still answered");
+    close(deaf);
+
+    // Stopped: its socket's file gone. Started again with a path too long for a unix socket: refused, said in the log
+    void (*stop)(void) = (void (*)(void))(uintptr_t)dlsym(mod, "rearmed_mod_stop");
+    int (*start)(const void *) = (int (*)(const void *))(uintptr_t)dlsym(mod, "rearmed_mod_start");
+    check(stop && start, "(its start and stop)");
+    stop();
+    check(lstat(sock_path, &st) != 0, "stopped: its socket's file gone");
+    char long_path[160];
+    snprintf(long_path, sizeof long_path, "%s.%0120d", sock_path, 0);
+    setenv("RS_RIFFLOOP_SOCKET", long_path, 1);
+    char log_path[] = "/tmp/riffloop-log-XXXXXX";
+    int log_fd = mkstemp(log_path), was = dup(2);
+    fflush(stderr);
+    dup2(log_fd, 2);
+    start(NULL);
+    fflush(stderr);
+    dup2(was, 2);
+    close(was);
+    char log[1024] = "";
+    ssize_t got = pread(log_fd, log, sizeof log - 1, 0);
+    log[got > 0 ? got : 0] = 0;
+    close(log_fd);
+    unlink(log_path);
+    check(strstr(log, "[riffloop] can't listen on ") && strstr(log, "longer than 107 bytes") &&
+              lstat(long_path, &st) != 0, "a path too long for a unix socket: refused, said in the log");
+#endif
     return g_failed;
 }

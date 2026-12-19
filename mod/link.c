@@ -15,7 +15,9 @@
 // by its class, so its menu opens on the range the first time too; its table is changed on the game's thread
 // (game_frame), so any RS Re-ARMed with mods (1.2.0 and later) will do.
 //
-// Set over UDP on 127.0.0.1, port 9939 (RS_RIFFLOOP_PORT), a command a datagram:
+// Set over UDP on 127.0.0.1, port 9939 (RS_RIFFLOOP_PORT), a command a datagram; on Linux, where RS Re-ARMed refuses
+// the game any socket but a unix one, over a unix datagram socket at RS_RIFFLOOP_SOCKET, else
+// $RS_NATIVE_HOME/riffloop.sock (the program sets RS_NATIVE_HOME, its home), the sender bound to a name of its own:
 //   loop A B   the range, from A to B (seconds into the song, A before B)
 //   off        none: the song's phrases as they were
 //   speed P    Riff Repeater's speed, P percent (its Accelerator's start, and where it is; its menu open, its
@@ -94,7 +96,9 @@
 #include <math.h>
 #include <dlfcn.h>
 #include <fcntl.h>
-#ifndef __linux__
+#ifdef __linux__
+#include <sys/un.h>
+#else
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #endif
@@ -2483,7 +2487,11 @@ static void *listen_for_commands(void *arg) {
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait);
     while (!g_stopping) {
         char text[4096];  // (the MIXER's rows: 17 at most, 60 bytes or so each)
+#ifdef __linux__
+        struct sockaddr_storage from;  // (the sender's name: a unix one)
+#else
         struct sockaddr_in from;
+#endif
         socklen_t length = sizeof from;
         ssize_t n = recvfrom(fd, text, sizeof text - 1, 0, (struct sockaddr *)&from, &length);
         if (n < 0)
@@ -2513,7 +2521,13 @@ static void *listen_for_commands(void *arg) {
             snprintf(reply, sizeof reply, "riffloop error: not a command: %.100s", text);
         else
             state(reply, sizeof reply);
+#ifdef __linux__
+        // (a unix datagram's sent only when the sender's queue has room, where UDP's dropped: a sender not reading
+        // its answers would stop this thread, so one that doesn't fit is dropped too)
+        sendto(fd, reply, strlen(reply), MSG_DONTWAIT | MSG_NOSIGNAL, (struct sockaddr *)&from, length);
+#else
         sendto(fd, reply, strlen(reply), 0, (struct sockaddr *)&from, length);
+#endif
     }
     return NULL;
 }
@@ -2534,6 +2548,39 @@ static int hook(const char *name, uint64_t vmaddr, pre_fn pre, post_fn post) {
 
 static pthread_t g_listener, g_looker;
 static int g_fd = -1, g_threads;
+#ifdef __linux__
+static char g_sock_path[sizeof ((struct sockaddr_un *)0)->sun_path];  // (where it listens: gone as it stops)
+
+// The commands' socket: a unix datagram one at RS_RIFFLOOP_SOCKET, else $RS_NATIVE_HOME/riffloop.sock (a socket left
+// there by a run before replaced); its descriptor, or -1, said in the log
+static int listen_socket(void) {
+    const char *path = getenv("RS_RIFFLOOP_SOCKET"), *home = getenv("RS_NATIVE_HOME");
+    struct sockaddr_un at = {.sun_family = AF_UNIX};
+    int n = path && *path ? snprintf(at.sun_path, sizeof at.sun_path, "%s", path)
+            : home && *home ? snprintf(at.sun_path, sizeof at.sun_path, "%s/riffloop.sock", home)
+                            : -1;
+    if (n < 0 || (size_t)n >= sizeof at.sun_path) {
+        if (n < 0)
+            fprintf(stderr, LOG_PREFIX "can't listen: neither RS_RIFFLOOP_SOCKET nor RS_NATIVE_HOME is set\n");
+        else
+            fprintf(stderr, LOG_PREFIX "can't listen on %s%s: the path is longer than %zu bytes\n",
+                    path && *path ? path : home, path && *path ? "" : "/riffloop.sock", sizeof at.sun_path - 1);
+        return -1;
+    }
+    struct stat st;
+    if (lstat(at.sun_path, &st) == 0 && S_ISSOCK(st.st_mode))  // (only a socket: a file there that isn't one is kept,
+        unlink(at.sun_path);                                    // and refuses the bind)
+    int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (fd < 0 || bind(fd, (struct sockaddr *)&at, sizeof at) < 0) {
+        fprintf(stderr, LOG_PREFIX "can't listen on %s\n", at.sun_path);
+        if (fd >= 0)
+            close(fd);
+        return -1;
+    }
+    memcpy(g_sock_path, at.sun_path, sizeof g_sock_path);
+    return fd;
+}
+#endif
 
 // Started: by its constructor, loaded by the game; by the loader (rearmed_loader.h), loaded by it
 static int start(void) {
@@ -2561,6 +2608,11 @@ static int start(void) {
     }
     if (hook("ak_src_submit", AK_SRC_SUBMIT, submit_pre, NULL) != 0)
         fprintf(stderr, LOG_PREFIX "no ak_src_submit hook point (RS Re-ARMed 1.12 and later): the song's parts aren't mixed\n");
+#ifdef __linux__
+    int fd = listen_socket();
+    if (fd < 0)
+        return 0;  // (its hooks still on: the loop made, as asked by nothing)
+#else
     const char *port_text = getenv("RS_RIFFLOOP_PORT");
     int port = port_text ? atoi(port_text) : DEFAULT_PORT;
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
@@ -2575,11 +2627,16 @@ static int start(void) {
             close(fd);
         return 0;  // (its hooks still on: the loop made, as asked by nothing)
     }
+#endif
     g_fd = fd;
     g_threads = pthread_create(&g_listener, NULL, listen_for_commands, (void *)(intptr_t)fd) == 0;
     if (g_threads && g_hooked)
         g_threads += pthread_create(&g_looker, NULL, look_for_playback, NULL) == 0;
+#ifdef __linux__
+    fprintf(stderr, LOG_PREFIX "listening on %s%s\n", g_sock_path, g_hooked ? "" : " (but off: see above)");
+#else
     fprintf(stderr, LOG_PREFIX "listening on 127.0.0.1:%d%s\n", port, g_hooked ? "" : " (but off: see above)");
+#endif
     return 0;
 }
 
@@ -2602,6 +2659,11 @@ __attribute__((visibility("default"))) void rearmed_mod_stop(void) {
         pthread_join(g_looker, NULL);
     if (g_fd >= 0)
         close(g_fd);
+#ifdef __linux__
+    if (*g_sock_path)
+        unlink(g_sock_path);
+    *g_sock_path = 0;
+#endif
     pthread_mutex_lock(&g_lock);
     put_back();
     pthread_mutex_unlock(&g_lock);
