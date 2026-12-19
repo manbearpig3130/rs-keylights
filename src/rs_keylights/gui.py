@@ -2936,13 +2936,18 @@ class Gui:
                 except KeyboardError:  # (not connected: the game, its stems and a remote followed all the same,
                     keyboard, offline = self._keyboard_not_there(), True  # without its lights and sound; it's
                     # picked up once it's back: _keyboard_back)
-                following = Following(OverlayClient(self.overlay_port), self.index, keyboard, self._follow_voices(),
-                                      self.follow_settings["offset_ms"] / 1000, *self._light_timing(),
-                                      parts_for=self._follow_parts(), trace=self._trace,
-                                      game_time=self._riff_loop.time,
-                                      song_offset=lambda ref: self.chart_offset(song_id(ref)), load=self.arrangement_of)
-                self._follow_extras(following)  # (its song's drum part)
-                following.start()
+                try:
+                    following = Following(OverlayClient(self.overlay_port), self.index, keyboard,
+                                          self._follow_voices(), self.follow_settings["offset_ms"] / 1000,
+                                          *self._light_timing(), parts_for=self._follow_parts(), trace=self._trace,
+                                          game_time=self._riff_loop.time,
+                                          song_offset=lambda ref: self.chart_offset(song_id(ref)),
+                                          load=self.arrangement_of)
+                    self._follow_extras(following)  # (its song's drum part)
+                    following.start()
+                except Exception:  # (its MIDI clients deleted, as playing's are)
+                    keyboard.close()
+                    raise
                 self._session, self._followed = following, shown
                 self._follow_offline, self._keyboard_looked = offline, time.monotonic()
         return self.state()
