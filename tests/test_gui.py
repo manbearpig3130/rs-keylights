@@ -2711,3 +2711,21 @@ def test_a_page_listening_elsewhere_is_sent_the_songs_audio_and_the_keyboards(se
     assert wait_for(lambda: gui._song_audio, lambda a: a is None) is None  # (no one listening: not made)
     assert call(server, "/api/play/options")[1]["listening"] == 0
     call(server, "/api/stop", {})
+
+
+def test_without_portaudio_there_are_no_audio_devices_and_the_page_goes_on(monkeypatch):
+    import sys
+
+    from rs_keylights import gui as gui_module
+
+    class NoPortAudio:  # (sounddevice as it imports without the system's PortAudio, on Linux: OSError)
+        @staticmethod
+        def find_spec(name, path=None, target=None):
+            if name == "sounddevice":
+                raise OSError("PortAudio library not found")
+            return None
+
+    monkeypatch.delitem(sys.modules, "sounddevice", raising=False)
+    monkeypatch.setattr(sys, "meta_path", [NoPortAudio(), *sys.meta_path])
+    assert gui_module._audio_outputs() == [] and gui_module._audio_inputs() == []
+    assert gui_module._audio_input_channels() == {}
