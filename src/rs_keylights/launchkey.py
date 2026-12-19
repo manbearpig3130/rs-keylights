@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import queue
+import threading
 import time
 from dataclasses import dataclass
 from typing import Callable, cast
 
-from .keyboard import MidiInputProtocol, MidiOutputProtocol, midi_in
+from .keyboard import MidiInputProtocol, MidiOutputProtocol, discard, midi_in
 
 # Novation's Launchkey MK4 (the Mini, or the larger ones) as a remote, through its DAW port (Launchkey MK4
 # Programmer's Reference Guide, v2). In DAW mode its 16 pads report notes and take colours, its 8 encoders
@@ -89,6 +90,11 @@ class Launchkey:
         self._out: MidiOutputProtocol | None = None
         self._in: MidiInputProtocol | None = None
         self._keys_in: MidiInputProtocol | None = None  # its MIDI port: the touch strips
+        # What looks for it (an output and an input, not opened), kept from one look to the next till it's found: each
+        # made is one of the system's MIDI clients (on Linux, of the ALSA sequencer's few), and a kept one's ports
+        # are the system's as they are now (ALSA's, and CoreMIDI's too), one plugged in later among them
+        self._looking: tuple[MidiOutputProtocol, MidiInputProtocol] | None = None
+        self._lock = threading.RLock()  # (it's sent to, and closed, from more than one thread: never once deleted)
         self._received: queue.SimpleQueue[tuple[bool, list[int], float]] = queue.SimpleQueue()  # (from the keys' port?, it, when)
         self._sysex = SYSEX_MINI
         self._positions: dict[int, int] = {}  # each encoder's last position, in the modes reporting positions
@@ -101,17 +107,37 @@ class Launchkey:
         return self._out is not None
 
     def open(self) -> bool:
-        """Finds a Launchkey MK4's DAW port and takes it over; False when none is connected."""
-        out, in_ = self._out_factory(), self._in_factory()
-        out_index, in_index = _daw_port(out.get_ports()), _daw_port(in_.get_ports())
-        if out_index is None or in_index is None:
-            return False
-        self.name = out.get_ports()[out_index]
-        self._sysex = SYSEX_MINI if "mini" in self.name.casefold() else SYSEX_REGULAR
-        out.open_port(out_index, "rs-keylights")
-        in_.set_callback(lambda event, _data=None: self._received.put((False, list(event[0]), self._clock())))
-        in_.open_port(in_index, "rs-keylights")
+        """Finds a Launchkey MK4's DAW port and takes it over; False when none is connected (asked again, it's looked
+        for with what looked this time). Failing, what was made for it is deleted (discard)."""
+        with self._lock:
+            return self._open()
+
+    def _open(self) -> bool:
+        if self._looking is None:
+            out = self._out_factory()
+            try:
+                self._looking = (out, self._in_factory())
+            except BaseException:
+                discard(out)
+                raise
+        out, in_ = self._looking
+        try:
+            out_index, in_index = _daw_port(out.get_ports()), _daw_port(in_.get_ports())
+            if out_index is None or in_index is None:
+                return False
+            self._looking = None
+            self.name = out.get_ports()[out_index]
+            self._sysex = SYSEX_MINI if "mini" in self.name.casefold() else SYSEX_REGULAR
+            out.open_port(out_index, "rs-keylights")
+            in_.set_callback(lambda event, _data=None: self._received.put((False, list(event[0]), self._clock())))
+            in_.open_port(in_index, "rs-keylights")
+        except BaseException:
+            self._looking = None
+            discard(out)
+            discard(in_)
+            raise
         self._out, self._in, self._texts = out, in_, {}
+        keys_in: MidiInputProtocol | None = None
         try:
             keys_in = self._in_factory()
             keys_index = _keys_port(keys_in.get_ports())
@@ -119,7 +145,11 @@ class Launchkey:
                 keys_in.set_callback(lambda event, _data=None: self._from_keys(list(event[0])))
                 keys_in.open_port(keys_index, "rs-keylights")
                 self._keys_in = keys_in
+            else:
+                discard(keys_in)
         except Exception:  # the remote works without its strips
+            if keys_in is not None:
+                discard(keys_in)
             self._keys_in = None
         for message in (DAW_MODE, FEATURE_CONTROLS, DAW_PADS, TRANSPORT_ENCODERS):
             self._send(message)
@@ -133,23 +163,29 @@ class Launchkey:
         return True
 
     def close(self) -> None:
-        """Gives the Launchkey back (standalone mode)."""
-        if self._out is not None:
-            try:
-                self._send(STANDALONE)
-            finally:
-                self._out.close_port()
-        for port in (self._in, self._keys_in):
-            if port is not None:
-                port.close_port()
-        self._out = self._in = self._keys_in = None
+        """Gives the Launchkey back (standalone mode), its MIDI ports closed and deleted (discard), and what looked
+        for it."""
+        ports: list[MidiOutputProtocol | MidiInputProtocol | None] = []
+        try:
+            with self._lock:
+                try:
+                    if self._out is not None:
+                        self._send(STANDALONE)
+                finally:
+                    ports = [self._out, self._in, self._keys_in, *(self._looking or ())]
+                    self._out = self._in = self._keys_in = self._looking = None
+        finally:  # (not holding the lock: an input's thread is waited for, its keys maybe waiting to light it)
+            for port in ports:
+                if port is not None:
+                    discard(port)
 
     def connected(self) -> bool:
         """Its DAW port is still there (it can be unplugged)."""
-        try:
-            return self._out is not None and _daw_port(self._out.get_ports()) is not None
-        except Exception:
-            return False
+        with self._lock:
+            try:
+                return self._out is not None and _daw_port(self._out.get_ports()) is not None
+            except Exception:
+                return False
 
     def events(self) -> list[Pad | Turn | Button | ScaleMode | Strip]:
         """What was pressed, turned and slid since the last call."""
@@ -245,8 +281,9 @@ class Launchkey:
         return None
 
     def _send(self, message: list[int]) -> None:
-        if self._out is not None:
-            self._out.send_message(message)
+        with self._lock:
+            if self._out is not None:
+                self._out.send_message(message)
 
 
 def step_at(position: int, step: int | None) -> int:
