@@ -453,6 +453,24 @@ def test_following_without_the_keyboard_its_looks_take_one_midi_client_however_l
         overlay.server_close()
 
 
+def test_following_that_fails_to_start_deletes_the_keyboards_midi_clients(tmp_path, fake_rtmidi):
+    (tmp_path / "game" / "dlc").mkdir(parents=True)
+    gui = Gui(SongIndex(tmp_path / "game", tmp_path / "index.json"), settings_file=tmp_path / "gui.json",
+              other_follow=lambda: False, onset_listener=FakeHearing)
+    fake_rtmidi.outputs = fake_rtmidi.inputs = ["CASIO USB-MIDI"]
+
+    def fails(_following):
+        raise RuntimeError("its drum part")
+    gui._follow_extras = fails  # type: ignore[method-assign]
+    try:
+        for _ in range(3):
+            with pytest.raises(RuntimeError):
+                gui.follow({})
+        assert not fake_rtmidi.live and len(fake_rtmidi.made) == 6 and not fake_rtmidi.misused
+    finally:
+        gui.close()
+
+
 def test_the_pages_state_never_waits_for_the_follow_loops_lock(server, no_real_game_loop):
     gui = server.gui
     assert gui.toggle_follow() is True
