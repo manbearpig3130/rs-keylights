@@ -102,8 +102,26 @@ uv run rs-keylights gui
 
 `linux-setup.sh` makes rs-keylights' Python, finds the decoder (Song Stems' helper, as the Linux edition installs it,
 or built from rearmed-mods' source), and sets up BS-RoFormer SW (the split server's own setup, see below). `--drums`
-adds the drum transcriber; `--desktop` adds an applications menu entry that starts the page. It needs `uv`; the song's
-own audio and the guitar's input need PortAudio (`pacman -S portaudio`).
+adds the drum transcriber; `--desktop` adds an applications menu entry that shows the page in a window of its own (see
+below). It needs `uv`; the song's own audio and the guitar's input need PortAudio (`pacman -S portaudio`).
+
+The menu entry starts `tools/linux-window.py`, the Linux counterpart of the Mac's Dock app: it starts the server
+(with `--lan`; give other arguments after `--`, as in `linux-setup.sh --desktop -- --port 8041`, to change that) and
+shows the page in WebKitGTK, apart from the browser. A server already started in a terminal is shown and left
+running. Exports save to Downloads, links to other sites open in the browser, and Ctrl +, Ctrl - and Ctrl 0 zoom the
+page; F11 is full screen. The window keeps its size and zoom. The server's output goes to
+`~/.local/state/rs-keylights/gui.log`, and the window shows its last lines if it stops on an error. Unlike the Mac,
+closing the window quits: the server it started stops as Ctrl-C stops it, giving the Launchkey back. Starting it
+again while it runs brings its window forward.
+
+The window needs GTK and WebKitGTK for the system's `python3` (not rs-keylights' `.venv`):
+
+- Arch: `sudo pacman -S python-gobject webkitgtk-6.0`
+- Fedora: `sudo dnf install python3-gobject webkitgtk6.0`
+- Debian, Ubuntu: `sudo apt install python3-gi gir1.2-webkit-6.0` (or `gir1.2-webkit2-4.1` where there's no 6.0)
+
+Without them the menu entry opens the page in the browser, and `linux-setup.sh` says what to install; run
+`linux-setup.sh --desktop` again once they're there.
 
 Start rs-keylights from a terminal or the menu, never from the game. The Linux edition gives the game, and every
 program it starts, no socket but a unix one, so the page couldn't listen on its port.
@@ -121,7 +139,8 @@ What's different from the Mac:
   asked first. Demucs isn't there: Song Stems' Linux helper separates only the guitar and bass.
 - **The parts** are kept as FLAC (up to about 20 MB a part for 4 minutes), not AAC, every sample as it was made.
 - **Audio devices** are PortAudio's: choose them again on the page.
-- **Not yet on Linux:** the Dock app and the DNAfx pedal (it needs a udev rule).
+- **The window** is the menu entry's (`linux-window.py`), in place of the Dock app; closing it quits.
+- **Not yet on Linux:** the DNAfx pedal (it needs a udev rule).
 
 ## The page
 
