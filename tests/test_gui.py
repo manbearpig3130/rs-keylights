@@ -1823,14 +1823,15 @@ def test_the_songs_own_audio_plays_with_it_where_it_is(server, monkeypatch):
 
 def test_a_songs_parts_are_split_and_each_plays_at_a_volume_of_its_own(server, monkeypatch):
     import numpy as np
-    from rs_keylights import gui as gui_module, stems
+    from rs_keylights import gui as gui_module, homes, stems
     gui, sid = server.gui, first_song(server)
     song = call(server, f"/api/song?id={urllib.request.quote(sid)}")[1]
     assert song["stems"] == {"made": False, "made_by": [], "by": None, "separator": "roformer", "making": False,
                              "making_by": None, "progress": None, "waiting": False, "error": None, "can": False,
                              "can_by": {"roformer": False, "demucs": False}, "names": list(stems.STEMS),
                              "separators": [{"id": "roformer", "name": "BS-RoFormer SW"},
-                                            {"id": "demucs", "name": "Demucs"}], "server": None,
+                                            *([] if homes.LINUX else [{"id": "demucs", "name": "Demucs"}])],
+                             "server": None,
                              "chart_offset": None, "sides": None}
     made, loaded = [], []  # (the separators it's split by; whose parts are read)
     monkeypatch.setattr(stems, "make", lambda ref, game, progress, separator, server=None, kit_out=None, melody=False:
@@ -2672,6 +2673,8 @@ def test_a_page_listening_elsewhere_is_sent_the_songs_audio_and_the_keyboards(se
     assert not taps  # (no one listening: not read)
     assert call(server, "/api/settings", {"keys_input": {"device": "Blender", "channel": 13}})[0] == 400
     assert call(server, "/api/settings")[1]["on_mac"]  # (the tests' requests: from this Mac)
+    from rs_keylights import homes
+    assert call(server, "/api/settings")[1]["platform"] == ("linux" if homes.LINUX else "mac")  # (its wording)
     call(server, "/api/play", {"song": sid, "start": 1.0})
     assert gui._song_audio is None  # (the Mac's sound off, and no one listening)
 
@@ -2729,3 +2732,12 @@ def test_without_portaudio_there_are_no_audio_devices_and_the_page_goes_on(monke
     monkeypatch.setattr(sys, "meta_path", [NoPortAudio(), *sys.meta_path])
     assert gui_module._audio_outputs() == [] and gui_module._audio_inputs() == []
     assert gui_module._audio_input_channels() == {}
+
+
+def test_on_linux_songs_split_with_bs_roformer_sw_alone(monkeypatch):
+    from rs_keylights import homes, stems
+    assert stems.offered() == (stems.SEPARATORS if not homes.LINUX else (stems.ROFORMER,))
+    monkeypatch.setattr(homes, "LINUX", True)
+    assert stems.offered() == (stems.ROFORMER,)  # (Song Stems' Linux helper: the guitar and bass alone)
+    monkeypatch.setattr(homes, "LINUX", False)
+    assert stems.offered() == (stems.ROFORMER, stems.DEMUCS)
