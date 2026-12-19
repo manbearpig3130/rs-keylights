@@ -2741,3 +2741,14 @@ def test_on_linux_songs_split_with_bs_roformer_sw_alone(monkeypatch):
     assert stems.offered() == (stems.ROFORMER,)  # (Song Stems' Linux helper: the guitar and bass alone)
     monkeypatch.setattr(homes, "LINUX", False)
     assert stems.offered() == (stems.ROFORMER, stems.DEMUCS)
+
+
+def test_on_linux_a_phones_link_names_this_computer_by_its_host_name(monkeypatch):
+    import socket
+
+    from rs_keylights import gui as gui_module, homes
+    monkeypatch.setattr(homes, "LINUX", True)
+    monkeypatch.setattr(socket, "gethostname", lambda: "arch-pc.lan")
+    assert gui_module._bonjour_name() == "arch-pc.local"  # (no scutil there)
+    monkeypatch.setattr(socket, "gethostname", lambda: "localhost")
+    assert gui_module._bonjour_name() is None
