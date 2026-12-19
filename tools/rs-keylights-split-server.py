@@ -5,7 +5,9 @@ vocals and piano, and the Mac keeps them as it does its own. It splits the drums
 kick, snare, toms, hi-hat, ride, crash), for rs-keylights' drum parts: crash or ride, and open or closed hi-hats,
 from the cymbals' own sound; and tracks the vocals' pitch (RMVPE), for the vocal melody rs-keylights plays on the keys.
 
-    python3 rs-keylights-split-server.py [--port 8042] [--data DIR] [--device cuda|cpu|mps]
+    python3 rs-keylights-split-server.py [--port 8042] [--data DIR] [--device cuda|cpu|mps|auto]
+    python3 rs-keylights-split-server.py --setup-only [--data DIR] [--device ...]
+    python3 rs-keylights-split-server.py --split SONG --out FOLDER [--parts drums,bass,...] [--from drums|vocals]
 
 Each time it starts, it checks what it needs: Python 3.10 or later, an NVIDIA driver (nvidia-smi), 6 GB of free disk
 for its first run. If something's missing it says what, and stops. It installs nothing system-wide, runs nothing as
@@ -27,7 +29,10 @@ root, and changes nothing outside its own folder (DIR, by default ~/.local/share
   jobs/    songs being split and their parts, each gone once rs-keylights has them (or an hour after).
 
 Then it runs itself in that Python and listens on the port, on your network (not the internet, unless your router
-forwards the port: don't). The model's put on the GPU when a song comes, and let go of 10 minutes after the last,
+forwards the port: don't). With --setup-only it sets itself up and stops; with --split it splits one song (a WAV or
+FLAC) into FOLDER, as it would for rs-keylights (PART.flac, melody.json; how far it's got in FOLDER/progress, 0 to 1),
+and stops: no port, no key. rs-keylights on Linux splits so on the computer it runs on (linux-setup.sh sets it up).
+--device auto: the NVIDIA GPU if there's one that works (nvidia-smi; as it was set up, if it was), else the CPU. The model's put on the GPU when a song comes, and let go of 10 minutes after the last,
 so the GPU's memory is free for games. Ctrl-C stops it. To remove it all, delete DIR.
 
 What rs-keylights asks it (each with the header X-RS-Keylights-Key: the key):
@@ -853,23 +858,99 @@ def serve(data: Path, device: str, host: str, port: int) -> None:
         say("Stopped")
 
 
+def split_once(data: Path, device: str, song: Path, out: Path, parts: list[str], source: str = "") -> int:
+    """One song (a WAV or FLAC) split into its parts in out, as a song sent is (splitter: PART.flac, melody.json),
+    how far it's got written to out/progress (0 to 1); its exit status. No Jobs: a server running on the same data
+    keeps its own (Jobs empties data/jobs as it starts)."""
+    import torch
+    if device == "auto":
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    elif device == "cuda" and not torch.cuda.is_available():
+        say("PyTorch can't use the NVIDIA GPU here (torch.cuda isn't available): on the CPU instead, many times slower")
+        device = "cpu"
+    out.mkdir(parents=True, exist_ok=True)
+    from_drums, from_vocals = source == "drums", source == "vocals"
+    songs = Separator(data, device)
+    kit_parts = [p for p in parts if p != "melody" and p not in songs.sources]
+    kit = Separator(data, device, KIT) if kit_parts and (data / "model" / KIT_CHECKPOINT).exists() else None
+    melody = Melody(data, device) if "melody" in parts and (data / "model" / "rmvpe.pt").exists() else None
+    known = (kit.sources if kit is not None else []) + (["melody"] if melody is not None else []) + \
+        ([] if from_drums or from_vocals else songs.sources)
+    if not parts or any(p not in known for p in parts):
+        say(f"The parts{f' of a {source} part' if source else ''} it can split here: {', '.join(known) or 'none'}")
+        return 1
+
+    def progress(done: float) -> None:
+        made = out / "progress.new"
+        made.write_text(f"{min(max(done, 0.0), 1.0):.4f}")
+        made.replace(out / "progress")
+
+    progress(0.0)
+    started = time.monotonic()
+    try:
+        splitter(songs, kit, melody)(song.read_bytes(), parts, out, progress, from_drums=from_drums,
+                                     from_vocals=from_vocals)
+    except Exception as exc:  # (said, for rs-keylights to show)
+        say(f"Splitting it failed: {type(exc).__name__}: {exc}")
+        return 1
+    progress(1.0)
+    say(f"Split in {time.monotonic() - started:.0f} s")
+    return 0
+
+
+def auto_device(data: Path) -> str:
+    """--device auto: as its Python was set up (PyTorch's CUDA or its CPU build: else it's set up again, 4 GB), else
+    CUDA where nvidia-smi says there's a GPU, else the CPU."""
+    try:
+        had = json.loads((data / "venv" / "ready.json").read_text())
+        return "cpu" if had.get("index") == TORCH_INDEX["cpu"] else "cuda"
+    except (OSError, ValueError, AttributeError):
+        pass
+    smi = shutil.which("nvidia-smi")
+    if smi is not None and subprocess.run([smi, "-L"], capture_output=True).returncode == 0:
+        return "cuda"
+    return "cpu"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Splits songs into their parts for rs-keylights (BS-RoFormer SW), "
                                                  "and their drums into the kit's pieces (DrumSep).")
     parser.add_argument("--port", type=int, default=PORT)
     parser.add_argument("--host", default="0.0.0.0", help="the address to listen on (default: every one this has)")
     parser.add_argument("--data", type=Path, default=DATA, help=f"its own folder (default {DATA})")
-    parser.add_argument("--device", choices=("cuda", "cpu", "mps"), default="mps" if sys.platform == "darwin" else
-                        "cuda")
+    parser.add_argument("--device", choices=("cuda", "cpu", "mps", "auto"), default="mps" if sys.platform == "darwin"
+                        else "cuda")
+    parser.add_argument("--setup-only", action="store_true", help="set it up, and stop")
+    parser.add_argument("--split", type=Path, metavar="SONG", help="split one song (WAV or FLAC) into --out, and stop")
+    parser.add_argument("--out", type=Path, help="where --split puts its parts")
+    parser.add_argument("--parts", default=",".join(p for p in ("drums", "bass", "vocals", "guitar", "piano")),
+                        help="the parts --split makes (default: drums,bass,vocals,guitar,piano)")
+    parser.add_argument("--from", dest="source", choices=("drums", "vocals"), help="--split's song is a part already")
     parser.add_argument("--serve", action="store_true", help=argparse.SUPPRESS)  # (in its own Python, set up)
     args = parser.parse_args()
+    if args.split is not None and args.out is None:
+        parser.error("--split needs --out")
     data = args.data.expanduser().resolve()
+    device = args.device
     if not args.serve:
-        check(data, args.device)
-        python = set_up(data, args.device)
+        if device == "auto":
+            device = auto_device(data)
+        check(data, device)
+        python = set_up(data, device)
+        if args.setup_only:
+            say(f"Set up in {data} (for {device})")
+            return
+        once = ["--split", str(args.split.resolve()), "--out", str(args.out.resolve()), "--parts", args.parts,
+                *(["--from", args.source] if args.source else [])] if args.split is not None else []
         os.execv(str(python), [str(python), str(Path(__file__).resolve()), "--serve", "--data", str(data),
-                               "--device", args.device, "--host", args.host, "--port", str(args.port)])
-    serve(data, args.device, args.host, args.port)
+                               "--device", device, "--host", args.host, "--port", str(args.port), *once])
+    if args.split is not None:
+        sys.exit(split_once(data, device, args.split, args.out, [p for p in args.parts.split(",") if p],
+                            args.source or ""))
+    if device == "auto":  # (in its own Python: CUDA if PyTorch can use it)
+        import torch
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    serve(data, device, args.host, args.port)
 
 
 if __name__ == "__main__":
