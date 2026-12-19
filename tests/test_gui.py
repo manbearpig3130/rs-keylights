@@ -2880,3 +2880,31 @@ def test_on_linux_a_songs_album_art_is_its_own_biggest_texture_as_png(tmp_path, 
             assert made.size == (8, 8) and made.getpixel((7, 7)) == (255, 0, 0, 255)
     finally:
         gui.close()
+
+
+def test_a_device_opened_from_two_threads_at_once_is_kept_once(tmp_path, fake_rtmidi):
+    """(The page's state and a song's thread, say, as it's plugged in: the second one opened is closed, its MIDI
+    client deleted, not left open beside the one kept.)"""
+    from rs_keylights.keyboard import Synth
+
+    fake_rtmidi.outputs = ["monologue SOUND"]
+    both = threading.Barrier(2, timeout=2)
+
+    def synth(port):
+        both.wait()  # (each has looked, and found none open)
+        return Synth(port)
+    (tmp_path / "game" / "dlc").mkdir(parents=True)
+    gui = Gui(SongIndex(tmp_path / "game", tmp_path / "index.json"), settings_file=tmp_path / "gui.json",
+              other_follow=lambda: False, onset_listener=FakeHearing, synth_factory=synth)
+    try:
+        found: list[object] = []
+        threads = [threading.Thread(target=lambda: found.append(gui._synth("monologue SOUND"))) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(3)
+        assert len(found) == 2 and found[0] is found[1] is gui._synths["monologue SOUND"]
+        assert len(fake_rtmidi.made) == 2 and len(fake_rtmidi.live) == 1
+    finally:
+        gui.close()
+    assert not fake_rtmidi.live and not fake_rtmidi.misused
