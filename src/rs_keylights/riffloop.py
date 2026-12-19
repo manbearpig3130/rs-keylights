@@ -4,12 +4,16 @@ import os
 import socket
 import threading
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Sequence
+
+from . import homes
 
 # Rocksmith's Riff Repeater looping a range of our own (the A-B loop, following the game), through RS Re-ARMed's
 # riffloop mod (rearmed-sidekicks), which makes it phrases of their own in the song for Riff Repeater to pick (and
 # pauses the game's song, or has it go on, types its keys, and reads and moves its song list's highlight): a command a
-# datagram on 127.0.0.1, answered with its state.
+# datagram on 127.0.0.1, answered with its state. On Linux, a datagram on a unix socket (homes.riffloop_socket): RS
+# Re-ARMed's Linux edition refuses the game any other.
 
 PORT = int(os.environ.get("RS_RIFFLOOP_PORT", "9939"))
 WAIT = 0.25  # seconds an answer's waited for (none: the game isn't running, or hasn't the mod)
@@ -128,8 +132,9 @@ class RiffLoop:
     """The game's riffloop mod: loop(a, b) has Riff Repeater loop that range, off() its own phrases again; each
     returns what the mod said (None: no answer)."""
 
-    def __init__(self, port: int = PORT, wait: float = WAIT) -> None:
+    def __init__(self, port: int = PORT, wait: float = WAIT, path: Path | None = None) -> None:
         self.port, self.wait = port, wait
+        self.path = path  # (Linux: its socket; None: homes.riffloop_socket(), looked at each time)
         self._time_socket: socket.socket | None = None  # (the time's own, kept: it's asked 50 times a second)
         self._time_lock = threading.Lock()
 
@@ -293,8 +298,7 @@ class RiffLoop:
             sock = self._time_socket
             try:
                 if sock is None:
-                    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-                    sock.connect(("127.0.0.1", self.port))
+                    sock = self._connect()
                     self._time_socket = sock
                 sock.setblocking(False)
                 while True:  # (late answers, and refusals of earlier asks with no listener: dropped)
@@ -313,11 +317,30 @@ class RiffLoop:
                 self._time_socket = None
                 return None
 
+    def _connect(self) -> socket.socket:
+        """A datagram socket connected to the mod (connected: no listener is refused at once). On Linux a unix one,
+        bound to a name of the kernel's own (autobind: where the answer comes back to)."""
+        if homes.LINUX:
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            try:
+                sock.bind("")
+                sock.connect(str(self.path or homes.riffloop_socket()))
+            except OSError:
+                sock.close()
+                raise
+            return sock
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.connect(("127.0.0.1", self.port))
+        except OSError:
+            sock.close()
+            raise
+        return sock
+
     def _ask(self, command: str, wait: float | None = None) -> str | None:
         try:
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            with self._connect() as sock:
                 sock.settimeout(self.wait if wait is None else wait)
-                sock.connect(("127.0.0.1", self.port))  # (connected: no listener is refused at once)
                 sock.send(command.encode())
                 return sock.recv(16384).decode(errors="replace")
         except OSError:
