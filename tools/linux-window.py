@@ -334,6 +334,7 @@ def run(given: Sequence[str]) -> int:
             self.loaded = False  # the page asked for (not a note)
             self.probing = False
             self.stopping = False
+            self.again = False  # started again while stopping: a new window once this one's server has stopped
             self.failed = False  # an error shown: the window stays till it's closed
             self.downloads: dict[Any, Path] = {}
             self.make()
@@ -668,6 +669,9 @@ def run(given: Sequence[str]) -> int:
     windows: list[Window] = []
 
     def activate(_app: Any) -> None:
+        if windows and windows[0].stopping:  # (started again as it quits: a new one once the Launchkey's free)
+            windows[0].again = True
+            return
         if windows:  # (started again: this one's brought forward)
             windows[0].window.present()
             return
@@ -692,7 +696,10 @@ def run(given: Sequence[str]) -> int:
         add_signal = GLib.unix_signal_add
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         add_signal(GLib.PRIORITY_DEFAULT, sig, stop)
-    return app.run([sys.argv[0]])  # (the arguments are the server's, not GTK's)
+    status = app.run([sys.argv[0]])  # (the arguments are the server's, not GTK's)
+    if windows and windows[0].again:  # (this process's hold on APP_ID goes with its bus connection, closed on exec)
+        os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve()), *given])
+    return status
 
 
 def check() -> int:
