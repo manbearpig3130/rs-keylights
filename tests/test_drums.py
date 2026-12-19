@@ -243,13 +243,12 @@ def test_a_drums_sound_chosen_on_the_device_from_elsewhere_is_chosen_again_for_t
 @pytest.mark.parametrize("split", [True, False])
 def test_a_songs_drums_come_from_its_parts_once_its_split_not_separated_again(tmp_path, monkeypatch, split):
     import json
-    import subprocess
     import sys
     import wave
 
     import numpy as np
 
-    from rs_keylights import stems
+    from rs_keylights import partfile, stems
     rate = 44100
     t = np.arange(rate // 2) / rate
     beat = 0.2 * np.sin(2 * np.pi * 300 * t)  # (the drums: one tone; the rest another)
@@ -293,14 +292,13 @@ np.save(sys.argv[-1], np.zeros((50, 5), dtype=np.float32))
     monkeypatch.setattr(drums, "song_audio", lambda ref, game: b"wem")
     ref = ArrangementRef("ID", str(tmp_path / "song_m.psarc"), "songs/bin/macos/song_lead.sng", "SongKey", "Lead")
     parts_cache = tmp_path / "parts"
-    if split:  # (its parts: the drums as AAC, as Split into parts keeps them)
+    if split:  # (its parts: the drums as Split into parts keeps them, AAC; on Linux FLAC)
         folder = stems._folder(ref, parts_cache)
         folder.mkdir(parents=True)
         wav(tmp_path / "drums.wav", drum_tone)
-        subprocess.run(["afconvert", "-f", "m4af", "-d", "aac", str(tmp_path / "drums.wav"), str(folder / "drums.m4a")],
-                       check=True)
+        partfile.keep(tmp_path / "drums.wav", folder / f"drums{partfile.EXT}", "Keeping the drums")
         for stem in stems.SEPARATED[1:]:
-            (folder / f"{stem}.m4a").write_bytes(b"")
+            (folder / f"{stem}{partfile.EXT}").write_bytes(b"")
         (folder / "done.json").write_text(json.dumps({"version": stems.STEMS_VERSION}))
     assert drums.make(ref, [], tmp_path, tools=tools, stems_home=home, cache=tmp_path / "made",
                       parts_cache=parts_cache) == []

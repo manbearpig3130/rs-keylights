@@ -6,7 +6,7 @@ import wave
 import numpy as np
 import pytest
 
-from rs_keylights import drums, stems
+from rs_keylights import drums, partfile, stems
 from rs_keylights.library import ArrangementRef
 
 RATE = 44100
@@ -76,12 +76,14 @@ else:
     got = stems.load(song_ref, as_int16(song))
     assert set(got) == set(stems.SEPARATED)  # (other: the song less them, not kept apart)
     got["other"] = as_int16(song) - sum(got[s].astype(np.int32) for s in stems.SEPARATED)
-    for stem, part in parts().items():  # (each part as it was: AAC's error, about 1%)
+    for stem, part in parts().items():  # (each part as it was: AAC's error, about 1%; FLAC's, none)
         error = np.sqrt(np.mean((got[stem] / 32767 - part) ** 2)) / np.sqrt(np.mean(part ** 2))
         assert error < 0.05, stem
+        if partfile.NATIVE and one_pass and stem != "other":  # (each as the separator gave it: kept exactly)
+            assert np.array_equal(got[stem], as_int16(part)), stem
     folder = stems._folder(song_ref)
     assert json.loads((folder / "done.json").read_text())["version"] == stems.STEMS_VERSION
-    (folder / "vocals.m4a").unlink()  # (a part gone: not made)
+    (folder / f"vocals{partfile.EXT}").unlink()  # (a part gone: not made)
     assert not stems.made(song_ref) and stems.load(song_ref, as_int16(song)) is None
 
 

@@ -18,8 +18,9 @@ test = [
     "pytest>=8.0",
     "pyright>=1.1",
 ]
-drums = [  # making a song's drum part (rs-keylights drums; with tools/drums-setup.sh's tools)
+drums = [  # making a song's drum part (rs-keylights drums; with tools/drums-setup.sh's tools), and its parts (stems)
     "numpy>=1.26",
+    "soundfile>=0.12; sys_platform == 'linux'",  # (a song's parts kept as FLAC there: partfile.py)
 ]
 listen = [  # hearing a guitar (the Guitar card, rs-keylights listen)
     "numpy>=1.26",

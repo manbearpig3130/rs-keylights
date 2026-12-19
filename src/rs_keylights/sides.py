@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Sequence
 
+from . import partfile
 from .library import ArrangementRef
 from .sng import Arrangement
 
@@ -21,8 +22,8 @@ from .sng import Arrangement
 # each moment's sound is (a short-time spectrum's each bin: how much is left, how much right): the lead's side's to
 # the lead, the rest the rhythm, softly between (no hard edges: fewer artefacts); both stereo as they were, and the
 # two together the guitar as it was (the rhythm: the guitar less the lead). Kept beside the song's parts (its
-# separator's folder: gone with them, split again), as lead.m4a and rhythm.m4a, and what was measured (sides.json,
-# apart or not: measured once).
+# separator's folder: gone with them, split again), as lead.m4a and rhythm.m4a (on Linux .flac: partfile.py), and
+# what was measured (sides.json, apart or not: measured once).
 
 VERSION = 1
 SIDE = 3.0  # dB a part's notes are to its side at least (their median)
@@ -66,7 +67,7 @@ def made(ref: ArrangementRef, separator: str, cache: Path | None = None) -> bool
     """Whether a split song's guitar is parted into its lead and rhythm."""
     found = kept(ref, separator, cache)
     folder = _folder(ref, separator, cache)
-    return found is not None and found.apart and all((folder / f"{name}.m4a").exists() for name in NAMES)
+    return found is not None and found.apart and all((folder / f"{name}{partfile.EXT}").exists() for name in NAMES)
 
 
 def _notes(arrangement: Arrangement, offset: float) -> list[tuple[float, float, frozenset[int], tuple[int, ...]]]:
@@ -192,10 +193,9 @@ def make(ref: ArrangementRef, separator: str, lead: Arrangement, rhythm: Arrange
             env = dict(os.environ)
             for name, samples in (("lead", leads), ("rhythm", rhythms)):
                 stems._write_wav(work / f"{name}.wav", samples, rate)
-                made_now = folder / f".{name}.m4a.new"
-                stems._run(["afconvert", "-f", "m4af", "-d", "aac", "-b", str(stems.BITRATE), str(work / f"{name}.wav"),
-                            str(made_now)], env, f"Keeping the {name} guitar")
-                made_now.replace(folder / f"{name}.m4a")
+                made_now = folder / f".{name}{partfile.EXT}.new"
+                partfile.keep(work / f"{name}.wav", made_now, f"Keeping the {name} guitar", env)
+                made_now.replace(folder / f"{name}{partfile.EXT}")
     temp = folder / f".sides.json.{os.getpid()}"
     temp.write_text(json.dumps(asdict(found)))
     temp.replace(folder / "sides.json")

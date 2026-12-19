@@ -43,7 +43,7 @@ def make(ref: ArrangementRef, game_dir: Path, tools: Path | None = None, cache: 
     the server's RMVPE). What's made besides the parts (none: not by this server, or here)."""
     import numpy as np
 
-    from . import drums, splitserver, stems
+    from . import drums, partfile, splitserver, stems
     tools = tools or tools_dir()
     here = ready(tools)
     if server is None and not here:
@@ -79,8 +79,7 @@ def make(ref: ArrangementRef, game_dir: Path, tools: Path | None = None, cache: 
                 made.pop("melody").replace(kit_out / "melody.json")
             for stem, flac in made.items():
                 wavs[stem] = (kit_out if stem in pieces and kit_out is not None else work) / f"{stem}.wav"
-                stems._run(["afconvert", "-f", "WAVE", "-d", "LEI16", str(flac), str(wavs[stem])], dict(os.environ),
-                           f"Reading the split server's {stem}")
+                partfile.to_wav(flac, wavs[stem], f"Reading the split server's {stem}")
                 flac.unlink()
                 with wave.open(str(wavs[stem])) as w:
                     if (w.getnframes(), w.getnchannels(), w.getframerate()) != (frames, channels, rate):

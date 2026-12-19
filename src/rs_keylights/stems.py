@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
-from . import drums
+from . import drums, homes, partfile
 from .library import ArrangementRef
 
 # A song's parts (stems), for its own audio with each part at a volume of its own (songaudio), by one of two
@@ -23,8 +23,8 @@ from .library import ArrangementRef
 #   all five from one pass (separate-all; a separator built before it, each in turn, the part being the song less
 #   what's left).
 # "other" is what's left of the song without the five (ambience, synths, effects... and what the parts don't add up
-# to): all at their full volume, the song as it is. Kept as AAC (afconvert: sample-aligned, a few MB a part), the
-# least played first gone over CACHE_MOST.
+# to): all at their full volume, the song as it is. Kept as AAC (afconvert: sample-aligned, a few MB a part), on
+# Linux as FLAC (partfile.py), the least played first gone over CACHE_MOST.
 
 STEMS = ("drums", "bass", "guitar", "vocals", "piano", "other")
 SEPARATED = STEMS[:-1]  # (each taken out by the separator; other: what's left)
@@ -36,8 +36,9 @@ ALL = (*STEMS, *SIDES)  # (every part a volume's kept for)
 KIT = ("kick", "snare", "toms", "hh", "ride", "crash")  # a drum part's pieces (DrumSep's, on a split server: for the
 # drum part, drums.make)
 STEMS_VERSION = 1
-BITRATE = 256000  # a part's AAC
-CACHE_MOST = 2_000_000_000  # bytes of parts kept, at most
+BITRATE = partfile.BITRATE  # a part's AAC
+CACHE_MOST = 6_000_000_000 if homes.LINUX else 2_000_000_000  # bytes of parts kept, at most (FLAC: about twice
+# AAC's)
 SEPARATING = 0.85  # of making them: the separating (the rest, keeping each as AAC)
 ROFORMER, DEMUCS = "roformer", "demucs"
 SEPARATORS = (ROFORMER, DEMUCS)  # (the better first)
@@ -65,7 +66,7 @@ def made(ref: ArrangementRef, cache: Path | None = None, separator: str = DEMUCS
     except (OSError, ValueError):
         return False
     return isinstance(done, dict) and done.get("version") == STEMS_VERSION and \
-        all((folder / f"{stem}.m4a").exists() for stem in SEPARATED)
+        all((folder / f"{stem}{partfile.EXT}").exists() for stem in SEPARATED)
 
 
 def split_with(ref: ArrangementRef, cache: Path | None = None) -> list[str]:
@@ -180,8 +181,8 @@ def make(ref: ArrangementRef, game_dir: Path, tools: Path | None = None, stems_h
 def store(ref: ArrangementRef, wavs: dict[str, Path], rate: int, separator: str = DEMUCS, cache: Path | None = None,
           progress: Callable[[float], None] = lambda _done: None, start: float = 0.0) -> None:
     """A song's parts kept as a separator's (wavs: each of SEPARATED's, 16-bit, as long as the song and at its rate),
-    each as AAC, side by side (afconvert takes one core); those it had before gone, then the least used songs' over
-    CACHE_MOST. How far along: from start to 1, to progress."""
+    each as AAC, side by side (afconvert takes one core; on Linux FLAC: partfile); those it had before gone, then the
+    least used songs' over CACHE_MOST. How far along: from start to 1, to progress."""
     folder = _folder(ref, cache, separator)
     folder.parent.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
@@ -190,8 +191,7 @@ def store(ref: ArrangementRef, wavs: dict[str, Path], rate: int, separator: str 
         made_now.mkdir()
 
         def keep(stem: str) -> None:
-            _run(["afconvert", "-f", "m4af", "-d", "aac", "-b", str(BITRATE), str(wavs[stem]),
-                  str(made_now / f"{stem}.m4a")], env, f"Keeping the {stem}")
+            partfile.keep(wavs[stem], made_now / f"{stem}{partfile.EXT}", f"Keeping the {stem}", env)
 
         with ThreadPoolExecutor(len(SEPARATED), thread_name_prefix="rs-keylights stems") as pool:
             for k, kept in enumerate(as_completed([pool.submit(keep, stem) for stem in SEPARATED])):
@@ -215,14 +215,9 @@ def load(ref: ArrangementRef, mix: Any, cache: Path | None = None, parts: Sequen
     if not made(ref, cache, separator):
         return None
     folder = _folder(ref, cache, separator)
-    env = dict(os.environ)
 
     def read(stem: str, work: Path) -> Any:
-        wav = work / f"{stem}.wav"
-        _run(["afconvert", "-f", "WAVE", "-d", "LEI16", str(folder / f"{stem}.m4a"), str(wav)], env,
-             f"Reading the {stem}")
-        with wave.open(str(wav)) as w:
-            part = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).reshape(-1, w.getnchannels())
+        part, _rate = partfile.read(folder / f"{stem}{partfile.EXT}", f"Reading the {stem}", work)
         if mix is None or part.shape == mix.shape:
             return part  # (as long as the song, as it should be: not copied; read-only, as it's only read)
         fitted = np.zeros(mix.shape, dtype=np.int16)
@@ -250,8 +245,7 @@ def decode(ref: ArrangementRef, work: Path, cache: Path | None = None, separator
 
     def one(stem: str) -> Path:
         wav = work / f"{stem}.wav"
-        _run(["afconvert", "-f", "WAVE", "-d", "LEI16", str(folder / f"{stem}.m4a"), str(wav)], env,
-             f"Reading the {stem}")
+        partfile.to_wav(folder / f"{stem}{partfile.EXT}", wav, f"Reading the {stem}", env)
         return wav
 
     with ThreadPoolExecutor(len(parts), thread_name_prefix="rs-keylights stems") as pool:
