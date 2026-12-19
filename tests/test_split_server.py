@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from rs_keylights import drums, roformer, splitserver, stems
+from rs_keylights import drums, partfile, roformer, splitserver, stems
 from rs_keylights.library import ArrangementRef
 
 RATE = 48000
@@ -34,14 +34,22 @@ def write_wav(path, samples, rate=RATE):
         w.writeframes(samples.tobytes())
 
 
+def write_flac(wav, flac):  # (as the server writes them: afconvert's on the Mac, soundfile's on Linux)
+    if partfile.NATIVE:
+        import soundfile
+        samples, rate = soundfile.read(str(wav), dtype="int16", always_2d=True)
+        soundfile.write(str(flac), samples, rate, format="FLAC", subtype="PCM_16")
+    else:
+        subprocess.run(["afconvert", "-f", "flac", "-d", "flac", str(wav), str(flac)], check=True)
+
+
 def fake_split(audio, parts, out, progress):  # (the model: each part the song at a gain of its own, as FLAC)
     import io
     with wave.open(io.BytesIO(audio)) as w:
         pcm = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).reshape(-1, w.getnchannels())
     for k, part in enumerate(parts):
         write_wav(out / f"{part}.wav", (pcm // (k + 2)).astype(np.int16))
-        subprocess.run(["afconvert", "-f", "flac", "-d", "flac", str(out / f"{part}.wav"), str(out / f"{part}.flac")],
-                       check=True)
+        write_flac(out / f"{part}.wav", out / f"{part}.flac")
         progress((k + 1) / len(parts))
 
 
@@ -81,7 +89,7 @@ def test_a_song_sent_comes_back_as_its_parts_each_as_long_as_it(server, tmp_path
     far = []
     made = splitserver.split(url, "the-key", tmp_path / "song.wav", ["drums", "vocals"], tmp_path / "out", far.append)
     assert set(made) == {"drums", "vocals"} and far[-1] == 1.0 and far == sorted(far)
-    subprocess.run(["afconvert", "-f", "WAVE", "-d", "LEI16", str(made["vocals"]), str(tmp_path / "v.wav")], check=True)
+    partfile.to_wav(made["vocals"], tmp_path / "v.wav", "Reading the vocals")
     with wave.open(str(tmp_path / "v.wav")) as w:
         vocals = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).reshape(-1, 2)
     assert np.array_equal(vocals, song() // 3)  # (lossless: as it was made)
@@ -150,7 +158,6 @@ def test_the_split_server_is_kept_its_address_made_whole_and_asked(server, tmp_p
     assert again.settings["split_server"]["url"] == "http://my-pc.local:8042"  # (kept)
     gui.set_split_server({"url": ""})
     assert gui.settings["split_server"] is None and gui.split_server_info() is None
-    assert sys.platform == "darwin"  # (afconvert: these run on the Mac)
 
 
 class FakeModel:  # (a separator, as the server has it: its sources, each part the audio at a gain of its own)

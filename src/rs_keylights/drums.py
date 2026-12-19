@@ -599,11 +599,11 @@ def _kit_from(server: dict[str, str], work: Path, say: Callable[[str], None]) ->
         made = splitserver.split(server["url"], server["key"], work / "drums.wav", stems.KIT, kit, from_drums=True)
     except (splitserver.SplitServerError, OSError):
         return None
+    from . import partfile
     out = {}
     for name, flac in made.items():
         out[name] = kit / f"{name}.wav"
-        subprocess.run(["afconvert", "-f", "WAVE", "-d", "LEI16", str(flac), str(out[name])], check=True,
-                       capture_output=True)
+        partfile.to_wav(flac, out[name], f"Reading the split server's {name}", background=False)
         flac.unlink()
     return out
 
