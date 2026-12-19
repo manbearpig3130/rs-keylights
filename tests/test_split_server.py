@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import socket
 import subprocess
 import sys
@@ -326,3 +327,43 @@ def test_the_server_tracks_the_vocals_melody_from_its_own_vocals_or_a_vocal_part
     (alone := tmp_path / "alone").mkdir()
     split(audio, ["melody"], alone, far.append, from_vocals=True)  # (a vocal part sent: just its melody)
     assert len(songs.seen) == 1 and len(melody.seen) == 2 and [p.name for p in alone.iterdir()] == ["melody.json"]
+
+
+def test_one_song_is_split_here_as_the_server_splits_one_sent_with_how_far_it_is_and_no_jobs(tmp_path, monkeypatch):
+    import types
+    stand_ins(monkeypatch)
+    torch = types.ModuleType("torch")
+    torch.cuda = types.SimpleNamespace(is_available=lambda: False)  # (no NVIDIA GPU here)
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    songs, kit = FakeModel(SOURCES, 0.1), FakeModel(["kick", "snare", "toms", "hh", "ride", "crash"], 0.2)
+    songs.describe = kit.describe = lambda: "cpu"
+    devices = []
+
+    def separator(data, device, name=server_script.SONGS):
+        devices.append(device)
+        return kit if name == server_script.KIT else songs
+
+    monkeypatch.setattr(server_script, "Separator", separator)
+    data = tmp_path / "data"
+    (data / "model").mkdir(parents=True)
+    (data / "jobs" / "a-servers").mkdir(parents=True)  # (a server's, running on the same data: left alone)
+    write_wav(tmp_path / "song.wav", (np.ones((1000, 2)) * 10000).astype(np.int16), rate=44100)
+    out = tmp_path / "out"
+    assert server_script.split_once(data, "cuda", tmp_path / "song.wav", out, ["guitar", "kick"]) == 1  # (no DrumSep
+    # here: no kick)
+    (data / "model" / server_script.KIT_CHECKPOINT).write_bytes(b"")
+    assert server_script.split_once(data, "cuda", tmp_path / "song.wav", out, ["guitar", "drums", "kick"]) == 0
+    assert set(devices) == {"cpu"}  # (CUDA asked for, none: the CPU, said)
+    assert sorted(p.name for p in out.iterdir()) == ["drums.flac", "guitar.flac", "kick.flac", "progress"]
+    assert (out / "progress").read_text() == "1.0000" and (data / "jobs" / "a-servers").is_dir()
+    with wave.open(str(out / "guitar.flac")) as w:  # (as long as the song)
+        assert w.getnframes() == 1000
+    assert server_script.split_once(data, "auto", tmp_path / "song.wav", out, ["hh"], "drums") == 0  # (a drum part)
+    assert kit.seen[-1][1] == [3] and server_script.split_once(data, "auto", tmp_path / "song.wav", out, ["guitar"],
+                                                               "drums") == 1
+    ready = data / "venv" / "ready.json"  # (auto: as it was set up, else nvidia-smi's say)
+    ready.parent.mkdir()
+    ready.write_text(json.dumps({"index": server_script.TORCH_INDEX["cpu"]}))
+    assert server_script.auto_device(data) == "cpu"
+    ready.write_text(json.dumps({"index": server_script.TORCH_INDEX["cuda"]}))
+    assert server_script.auto_device(data) == "cuda"
