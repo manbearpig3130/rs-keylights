@@ -34,6 +34,7 @@ MOST_BEND_RANGE = 24  # ...and at most, set wider for a part's bends (RPN 0: the
 MODULATION = 1  # its Control Change: vibrato
 LISTEN_EVERY = 0.002  # seconds between looks at a MIDI input for what came (a remote's keys: about 1 ms late)
 HEARD_EVERY = 0.02  # for a key pressed on the keyboard (stopping a show)
+STOP_WAIT = 0.5  # seconds a MIDI input's thread is waited for as it closes (its client deleted once it's stopped)
 
 
 class MidiOutputProtocol(Protocol):
@@ -116,20 +117,30 @@ class Keyboard:
         return bool(self._held) or any(self._played.values()) or any(n == SUSTAIN for _c, n in self._controls)
 
     def find_port(self) -> int | None:
-        out = self._out or self._factory()
-        self._out = out
-        wanted = self.port_name.casefold()
-        return next((i for i, port in enumerate(out.get_ports()) if wanted in port.casefold()), None)
+        with self._lock:
+            out = self._out or self._factory()
+            self._out = out
+            wanted = self.port_name.casefold()
+            return next((i for i, port in enumerate(out.get_ports()) if wanted in port.casefold()), None)
 
     def open(self) -> None:
-        index = self.find_port()
-        if index is None:
-            ports = self._out.get_ports() if self._out else []
-            raise KeyboardError(f"No MIDI output named '{self.port_name}' (outputs: {', '.join(ports) or 'none'})")
-        assert self._out is not None
-        self._out.open_port(index, "rs-keylights")
-        self._silence()
-        self._listen()
+        """Opens the keyboard's MIDI output (and its input, for keys pressed). Not there, or failing, what was made
+        for it is deleted (discard)."""
+        with self._lock:
+            try:
+                index = self.find_port()
+                if index is None:
+                    ports = ", ".join(self._out.get_ports() if self._out else []) or "none"
+                    raise KeyboardError(f"No MIDI output named '{self.port_name}' (outputs: {ports})")
+                assert self._out is not None
+                self._out.open_port(index, "rs-keylights")
+                self._silence()
+            except BaseException:
+                if self._out is not None:
+                    discard(self._out)
+                    self._out = None
+                raise
+            self._listen()
 
     def pressed(self) -> bool:
         """A key was pressed on the keyboard since the last time this was asked."""
@@ -139,15 +150,20 @@ class Keyboard:
     def _listen(self) -> None:
         if self._in_factory is None:
             return
+        midi_in: MidiInputProtocol | None = None
         try:
             midi_in = self._in_factory()
             wanted = self.port_name.casefold()
             index = next((i for i, port in enumerate(midi_in.get_ports()) if wanted in port.casefold()), None)
-            if index is not None:
-                midi_in.set_callback(self._heard)
-                midi_in.open_port(index, "rs-keylights")
-                self._in = midi_in
+            if index is None:
+                discard(midi_in)
+                return
+            midi_in.set_callback(self._heard)
+            midi_in.open_port(index, "rs-keylights")
+            self._in = midi_in
         except Exception:  # the lights and sound work without it
+            if midi_in is not None:
+                discard(midi_in)
             self._in = None
 
     def _heard(self, event: tuple[list[int], float], _data: object = None) -> None:
@@ -160,18 +176,20 @@ class Keyboard:
     def close(self) -> None:
         with self._lock:
             if self._in is not None:
-                self._in.close_port()
+                discard(self._in)
                 self._in = None
             if self._out is None:
                 return
-            self.all_off()
-            for channel in sorted(self._ranges):  # (the bend ranges as the keyboard starts)
-                self._send_range(channel, BEND_RANGE)
-            self._ranges.clear()
-            self._send([0xB0 | (self.channel - 1), VOLUME, NORMAL_VOLUME])
-            self._out.close_port()
-            self._out = None
-            self._voices.clear()
+            try:
+                self.all_off()
+                for channel in sorted(self._ranges):  # (the bend ranges as the keyboard starts)
+                    self._send_range(channel, BEND_RANGE)
+                self._ranges.clear()
+                self._send([0xB0 | (self.channel - 1), VOLUME, NORMAL_VOLUME])
+            finally:
+                discard(self._out)
+                self._out = None
+                self._voices.clear()
 
     def set_voice(self, channel: int, program: int, bank: int | None = None, ours: bool = True,
                   volume: int | None = NORMAL_VOLUME) -> None:
@@ -391,6 +409,24 @@ class Keyboard:
         self._out.send_message(message)
 
 
+def discard(port: Any) -> None:
+    """A python-rtmidi MIDI input or output done with: closed, and its client deleted at once (its delete()).
+    python-rtmidi 1.5 never deletes one itself, not as it's let go of nor collected: each made stays one of the
+    system's MIDI clients till the program ends. On the Mac CoreMIDI has room for them; on Linux each is one of the
+    ALSA sequencer's 64 for programs (all of them, every program's), and with them all taken no program opens MIDI
+    ("Cannot allocate memory"). Stand-ins without a delete() are closed only."""
+    try:
+        port.close_port()
+    except Exception:  # unplugged, or never opened
+        pass
+    delete = getattr(port, "delete", None)
+    if callable(delete):
+        try:
+            delete()
+        except Exception:  # (deleted already)
+            pass
+
+
 def _heard_in() -> MidiInputProtocol:
     return midi_in(HEARD_EVERY)
 
@@ -424,17 +460,23 @@ class Synth:
         self.controls_sent: dict[tuple[int, int], int] = {}
 
     def open(self) -> None:
-        self.controls_sent.clear()  # (connected again: what it has isn't known)
-        out = self._factory()
-        ports = out.get_ports()
-        wanted = self.port_name.casefold()
-        index = next((i for i, port in enumerate(ports) if port.casefold() == wanted), None)
-        if index is None:
-            index = next((i for i, port in enumerate(ports) if wanted in port.casefold()), None)
-        if index is None:
-            raise KeyboardError(f"No MIDI output {self.port_name!r}")
-        out.open_port(index, "rs-keylights")
-        self._out = out
+        """Opens its MIDI output; not there, or failing, what was made for it is deleted (discard)."""
+        with self._lock:
+            self.controls_sent.clear()  # (connected again: what it has isn't known)
+            out = self._factory()
+            try:
+                ports = out.get_ports()
+                wanted = self.port_name.casefold()
+                index = next((i for i, port in enumerate(ports) if port.casefold() == wanted), None)
+                if index is None:
+                    index = next((i for i, port in enumerate(ports) if wanted in port.casefold()), None)
+                if index is None:
+                    raise KeyboardError(f"No MIDI output {self.port_name!r}")
+                out.open_port(index, "rs-keylights")
+            except BaseException:
+                discard(out)
+                raise
+            self._out = out
 
     @property
     def is_open(self) -> bool:
@@ -504,12 +546,11 @@ class Synth:
         with self._lock:
             if self._out is None:
                 return
-            self.all_off()
             try:
-                self._out.close_port()
-            except Exception:  # unplugged
-                pass
-            self._out = None
+                self.all_off()
+            finally:
+                discard(self._out)  # (unplugged: nothing to close, its client deleted all the same)
+                self._out = None
 
     def _send(self, message: list[int]) -> None:
         if self._out is None:
@@ -526,10 +567,12 @@ class PolledMidiIn:
     GIL while CoreMIDI waits for the callback, which waits for the GIL. A touch strip sends hundreds a second."""
 
     def __init__(self, port: Any, every: float = LISTEN_EVERY) -> None:
-        self._port, self._every = port, every
+        self._port: Any = port  # (None once deleted)
+        self._every = every
         self._callback: Callable[..., None] | None = None
         self._data: object = None
         self._quit: threading.Event | None = None
+        self._thread: threading.Thread | None = None  # asking for messages (until it's seen to have stopped)
 
     def get_ports(self) -> list[str]:
         return list(self._port.get_ports())
@@ -540,13 +583,33 @@ class PolledMidiIn:
     def open_port(self, port: int = 0, name: str | None = None) -> None:
         self._port.open_port(port, name)
         self._quit = quit_ = threading.Event()
-        threading.Thread(target=self._listen, args=(quit_,), name="rs-keylights MIDI in", daemon=True).start()
+        self._thread = threading.Thread(target=self._listen, args=(quit_,), name="rs-keylights MIDI in", daemon=True)
+        self._thread.start()
 
     def close_port(self) -> None:
+        self._stop()
+        self._port.close_port()
+
+    def delete(self) -> None:
+        """Its client deleted at once (python-rtmidi's delete(), see discard), once its thread has stopped asking for
+        messages: never while it may still (a deleted one used crashes the program); kept, then, as before."""
+        delete = getattr(self._port, "delete", None)
+        if self._stop() and callable(delete):
+            delete()
+            self._port = None
+
+    def _stop(self) -> bool:
+        """Its thread told to stop and waited for, a little (not from that thread: a callback closing it): whether
+        it has stopped."""
         if self._quit is not None:
             self._quit.set()
             self._quit = None
-        self._port.close_port()
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(STOP_WAIT)
+        if thread is not None and not thread.is_alive():
+            self._thread = None
+        return self._thread is None
 
     def _listen(self, quit_: threading.Event) -> None:
         while not quit_.is_set():

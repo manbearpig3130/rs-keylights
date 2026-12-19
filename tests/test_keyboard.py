@@ -1,8 +1,9 @@
 import threading
 
 import pytest
+from fake_rtmidi import fake_rtmidi  # noqa: F401 (a fixture)
 
-from rs_keylights.keyboard import Keyboard, KeyboardError, PolledMidiIn, Synth
+from rs_keylights.keyboard import Keyboard, KeyboardError, PolledMidiIn, Synth, discard, midi_in
 
 
 class FakeMidiOut:
@@ -310,3 +311,44 @@ def test_a_spare_channel_borrowed_is_made_like_the_parts_and_its_volume_follows(
     assert out.sent[sent:] == [[0xBA, 7, 50], [0xB4, 7, 50]]
     keyboard.bend(5, 2.5)  # (scaled to the range it was given)
     assert out.sent[-1] == [0xE4, 0, 96]
+
+
+def test_each_midi_client_made_is_deleted_once_its_done_with(fake_rtmidi):
+    """python-rtmidi deletes one only with its delete(): on Linux each is one of the ALSA sequencer's 64 for programs,
+    till the program ends."""
+    with pytest.raises(KeyboardError, match="No MIDI output named"):  # not there: what looked for it deleted
+        Keyboard().open()
+    with pytest.raises(KeyboardError):
+        Synth("monologue").open()
+    assert len(fake_rtmidi.made) == 2 and not fake_rtmidi.live
+    fake_rtmidi.outputs = fake_rtmidi.inputs = ["IAC Driver Bus 1", "CASIO USB-MIDI"]
+    keyboard, synth = Keyboard(), Synth("IAC Driver Bus 1")
+    keyboard.open()
+    synth.open()
+    assert [c.kind for c in fake_rtmidi.live] == ["out", "in", "out"]  # (the keyboard's output and input, the synth's)
+    keyboard.close()
+    synth.close()
+    assert not fake_rtmidi.live and not fake_rtmidi.misused
+    discard(FakeMidiOut())  # (a stand-in without a delete(): closed only)
+
+
+def test_a_midi_input_is_deleted_only_once_its_thread_stops_asking_for_messages(fake_rtmidi):
+    fake_rtmidi.inputs = ["CASIO USB-MIDI"]
+    port = midi_in(0.001)
+    port.open_port(0)
+    discard(port)
+    assert fake_rtmidi.made[0].deleted and not fake_rtmidi.misused
+    port = midi_in(0.001)
+    from_itself = threading.Event()
+
+    def heard(_event, _data=None):  # (a callback closing it: not waited for from its own thread, nor deleted)
+        port.delete()
+        from_itself.set()
+
+    port.set_callback(heard)
+    port.open_port(0)
+    port._port.get_message = lambda: ([0x90, 60, 90], 0.0)
+    assert from_itself.wait(1) and not fake_rtmidi.made[1].deleted
+    discard(port)  # (from elsewhere, later: its thread stopped, deleted)
+    assert fake_rtmidi.made[1].deleted and not fake_rtmidi.misused
+
