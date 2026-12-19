@@ -2777,3 +2777,59 @@ def test_the_pages_script_parses(tmp_path):
     else:
         pytest.skip("no JavaScript parser here (node, or the Mac's jsc)")
     assert checked.returncode == 0, checked.stdout + checked.stderr
+
+
+def test_on_linux_the_games_textures_are_made_png_by_pillow_here_as_sips_makes_them(monkeypatch):
+    import io
+    import struct
+
+    from builders import dds, dxt1
+    from rs_keylights import gui as gui_module, homes
+    image = pytest.importorskip("PIL.Image")  # (Linux's dependency)
+    monkeypatch.setattr(homes, "LINUX", True)
+
+    def no_sips(*args, **kwargs):
+        raise AssertionError("sips run on Linux")
+    monkeypatch.setattr(gui_module.subprocess, "run", no_sips)
+    red, blue = 0xF800, 0x001F
+    art = gui_module._png(dds(8, 4, b"DXT1", dxt1(red, blue) + dxt1(blue, red)))  # (album art: DXT1, two blocks)
+    assert art is not None and art.startswith(b"\x89PNG")
+    with image.open(io.BytesIO(art)) as made:
+        assert made.size == (8, 4) and made.mode == "RGBA"  # (its size; RGBA, as sips makes it)
+        assert [made.getpixel((x, y)) for x, y in [(0, 0), (0, 3), (4, 0), (7, 3)]] == [
+            (255, 0, 0, 255), (0, 0, 255, 255), (0, 0, 255, 255), (255, 0, 0, 255)]
+    pixels = struct.pack("<8B", 0, 255, 0, 255, 0, 0, 0, 0)  # (a path's icon: 32-bit BGRA, a green pixel, a clear one)
+    icon = gui_module._png(dds(2, 1, b"", pixels))
+    assert icon is not None
+    with image.open(io.BytesIO(icon)) as made:
+        assert made.size == (2, 1) and made.getpixel((0, 0)) == (0, 255, 0, 255) and made.getpixel((1, 0))[3] == 0
+    assert gui_module._png(b"not a texture") is None
+    assert gui_module._png(dds(8, 8, b"DXT1", dxt1(red, blue))) is None  # (cut short)
+    assert gui_module._png(dds(4, 4, b"ZZZZ", bytes(16))) is None  # (a format Pillow doesn't read)
+
+
+def test_on_linux_a_songs_album_art_is_its_own_biggest_texture_as_png(tmp_path, monkeypatch):
+    import io
+
+    from builders import dds, dxt1
+    from rs_keylights import gui as gui_module, homes
+    image = pytest.importorskip("PIL.Image")
+    monkeypatch.setattr(homes, "LINUX", True)
+    dlc = tmp_path / "game" / "dlc"
+    dlc.mkdir(parents=True)
+    red, blue = 0xF800, 0x001F
+    (dlc / "moon_m.psarc").write_bytes(song_archive("Moon", {"lead": ("L", Song(levels={0: [N(1.0)]}))}, more={
+        "gfxassets/album_art/album_other_256.dds": dds(4, 4, b"DXT1", dxt1(blue, blue)),  # (another song's)
+        "gfxassets/album_art/album_moon_64.dds": dds(4, 4, b"DXT1", dxt1(blue, blue)),
+        "gfxassets/album_art/album_moon_256.dds": dds(8, 8, b"DXT1", dxt1(red, red) * 4)}))
+    index = SongIndex(tmp_path / "game", tmp_path / "index.json")
+    index.refresh()
+    gui = Gui(index, settings_file=tmp_path / "gui.json", list_ports=list, other_follow=lambda: False)
+    try:
+        sid = gui_module.song_id(index.arrangements()[0])
+        art = gui.album_art(sid)
+        assert art is not None
+        with image.open(io.BytesIO(art)) as made:
+            assert made.size == (8, 8) and made.getpixel((7, 7)) == (255, 0, 0, 255)
+    finally:
+        gui.close()
