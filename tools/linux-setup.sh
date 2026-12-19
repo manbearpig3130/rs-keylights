@@ -1,6 +1,6 @@
 #!/bin/sh
-# linux-setup.sh [--drums] [--desktop] [--device auto|cuda|cpu] [REARMED_MODS]: rs-keylights on Linux (x86-64), with
-# RS Re-ARMed's Linux edition and its riffloop mod (rearmed-sidekicks) in the game:
+# linux-setup.sh [--drums] [--desktop] [--device auto|cuda|cpu] [REARMED_MODS] [-- GUI ARGS...]: rs-keylights on
+# Linux (x86-64), with RS Re-ARMed's Linux edition and its riffloop mod (rearmed-sidekicks) in the game:
 #
 #   .venv            rs-keylights' own Python (uv sync: Python 3.12, with the drums and listen extras)
 #   the decoder      a song's audio decoded as the game decodes it, for its parts (stems) and the song's own audio:
@@ -16,8 +16,14 @@
 #                    idle priority.
 #   --drums          the drum transcriber too (ADTOF's PyTorch port, in the drums folder's venv: the page's Make drum
 #                    part, from a song's parts)
-#   --desktop        an entry in the applications menu that starts the page (~/.local/share/applications: it runs
-#                    tools/rs-keylights-gui.sh, what it says in ~/.local/state/rs-keylights/gui.log)
+#   --desktop        an entry in the applications menu that shows the page in a window of its own, as the Mac's
+#                    Dock app does (~/.local/share/applications/io.github.rs-keylights.window.desktop: it runs
+#                    tools/linux-window.py, by default with --lan; GUI ARGS replace that). The window needs GTK and
+#                    WebKitGTK for the system's python3 (Arch: pacman -S python-gobject webkitgtk-6.0; Fedora: dnf
+#                    install python3-gobject webkitgtk6.0; Debian and Ubuntu: apt install python3-gi
+#                    gir1.2-webkit-6.0); without them the entry opens the page in the browser
+#                    (tools/rs-keylights-gui.sh). Either way what the server says goes to
+#                    ~/.local/state/rs-keylights/gui.log. Run it again once they're installed, or to change GUI ARGS.
 #
 # Needs uv (Arch: pacman -S uv), and a C compiler only to build the decoder. The song's own audio and the guitar's
 # input need PortAudio (Arch: pacman -S portaudio). Run it again to update. The game's codebooks are made from RS
@@ -32,6 +38,7 @@ root=$(cd "$here/.." && pwd)
 drums=0 desktop=0 device=auto mods=$HOME/git/rearmed-mods
 while [ $# -gt 0 ]; do
     case $1 in
+        --) shift; break ;;  # (the rest: the menu entry's GUI ARGS)
         --drums) drums=1 ;;
         --desktop) desktop=1 ;;
         --device) device=$2; shift ;;
@@ -89,19 +96,40 @@ fi
 
 if [ "$desktop" = 1 ]; then
     apps=$data/applications
+    id=io.github.rs-keylights.window  # (linux-window.py's application id: the window's, for the desktop to match)
+    # An argument as a menu entry's Exec has it: in double quotes, with \ " ` $ escaped (twice), and % doubled
+    quoted() { printf '"%s"' "$(printf '%s' "$1" | sed -e 's/[\\"`$]/\\\\&/g' -e 's/%/%%/g')"; }
+    args=
+    for arg in "$@"; do args="$args $(quoted "$arg")"; done
+    python=/usr/bin/python3  # (the system's, whose GTK bindings the distribution installs; not a venv's)
+    [ -x "$python" ] || python=$(command -v python3 || echo python3)
     mkdir -p "$apps"
     cp "$here/rs-keylights-icon.png" "$apps/rs-keylights.png"
-    cat >"$apps/rs-keylights.desktop" <<EOF
+    rm -f "$apps/rs-keylights.desktop"  # (the entry before the window, by its earlier name)
+    if toolkit=$("$python" "$here/linux-window.py" --check 2>/dev/null); then
+        run="$(quoted "$python") $(quoted "$here/linux-window.py")$args"
+        shown="in a window of its own ($toolkit)"
+    else
+        run="$(quoted "$here/rs-keylights-gui.sh")$args"
+        shown="in the browser"
+        echo "Note: the menu entry opens the page in the browser. rs-keylights' own window needs GTK and WebKitGTK" >&2
+        echo "for the system's python3. Arch: sudo pacman -S python-gobject webkitgtk-6.0; Fedora: sudo dnf install" >&2
+        echo "python3-gobject webkitgtk6.0; Debian and Ubuntu: sudo apt install python3-gi gir1.2-webkit-6.0 (or" >&2
+        echo "gir1.2-webkit2-4.1 where there's no 6.0). Then run linux-setup.sh --desktop again." >&2
+    fi
+    cat >"$apps/$id.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=rs-keylights
 Comment=Rocksmith's notes on the keyboard and the Launchkey, and the song's parts in the game
-Exec=env UV=$(command -v uv) "$here/rs-keylights-gui.sh"
+Exec=env UV=$(quoted "$(command -v uv)") $run
 Icon=$apps/rs-keylights.png
 Terminal=false
-Categories=Audio;Music;
+Categories=AudioVideo;Audio;Music;
+StartupWMClass=$id
+SingleMainWindow=true
 EOF
-    echo "In the applications menu: rs-keylights ($apps/rs-keylights.desktop)"
+    echo "In the applications menu: rs-keylights, $shown ($apps/$id.desktop)"
 fi
 
 command -v ldconfig >/dev/null && ! ldconfig -p 2>/dev/null | grep -q libportaudio.so.2 &&
