@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 from builders import N, Song, song_archive
+from fake_rtmidi import fake_rtmidi  # noqa: F401 (a fixture)
 from test_pedal import backup
 
 from rs_keylights.gui import (GAME_SONGS_EVERY, GAME_SONGS_OWN, GAME_TIME_EVERY, Gui, GuiError, GuiServer, _guitar,
@@ -422,6 +423,34 @@ def test_following_without_the_keyboard_goes_on_without_it_and_picks_it_up_once_
     assert isinstance(gui._session.keyboard._out, FakeMidiOut)  # (the keyboard itself)
     assert state["follow"]["song_id"] == sid  # (the song shown kept)
     assert gui.toggle_follow() is False and not gui._follow_offline
+
+
+def test_following_without_the_keyboard_its_looks_take_one_midi_client_however_long_it_goes_on(tmp_path, fake_rtmidi,
+                                                                                               monkeypatch):
+    """Each look (every KEYBOARD_LOOK_EVERY, as the page asks for its state) asks the one client kept for the MIDI
+    outputs (on Linux, 64 for every program: one each look had them all taken in a few minutes)."""
+    from rs_keylights import gui as gui_module
+    monkeypatch.setattr(gui_module, "KEYBOARD_LOOK_EVERY", 0.0)
+    (tmp_path / "game" / "dlc").mkdir(parents=True)
+    overlay = FakeOverlay()
+    Thread(target=overlay.serve_forever, daemon=True).start()
+    gui = Gui(SongIndex(tmp_path / "game", tmp_path / "index.json"), settings_file=tmp_path / "gui.json",
+              overlay_port=overlay.server_address[1], other_follow=lambda: False, onset_listener=FakeHearing)
+    try:
+        assert gui.follow({})["follow"]["keyboard"] is False  # (its MIDI output not there: what looked deleted)
+        for _ in range(200):  # (the page asking, a long while)
+            assert gui.state()["follow"]["keyboard"] is False
+            gui.get_settings()  # (and its settings: the outputs there are)
+        assert len(fake_rtmidi.made) == 2 and [c.kind for c in fake_rtmidi.live] == ["out"]  # (the outputs' one)
+        fake_rtmidi.outputs = fake_rtmidi.inputs = ["CASIO USB-MIDI"]  # plugged in: followed with it
+        assert wait_for(lambda: gui.state()["follow"]["keyboard"], bool)
+        assert [c.kind for c in fake_rtmidi.live] == ["out", "out", "in"]  # (and the keyboard's output and input)
+        assert gui.toggle_follow() is False
+        assert [c.kind for c in fake_rtmidi.live] == ["out"] and not fake_rtmidi.misused
+    finally:
+        gui.close()
+        overlay.shutdown()
+        overlay.server_close()
 
 
 def test_the_pages_state_never_waits_for_the_follow_loops_lock(server, no_real_game_loop):

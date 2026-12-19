@@ -3,7 +3,7 @@ import threading
 import pytest
 from fake_rtmidi import fake_rtmidi  # noqa: F401 (a fixture)
 
-from rs_keylights.keyboard import Keyboard, KeyboardError, PolledMidiIn, Synth, discard, midi_in
+from rs_keylights.keyboard import Keyboard, KeyboardError, PolledMidiIn, PortLister, Synth, discard, midi_in
 
 
 class FakeMidiOut:
@@ -352,3 +352,18 @@ def test_a_midi_input_is_deleted_only_once_its_thread_stops_asking_for_messages(
     discard(port)  # (from elsewhere, later: its thread stopped, deleted)
     assert fake_rtmidi.made[1].deleted and not fake_rtmidi.misused
 
+
+def test_the_midi_outputs_there_are_are_asked_of_one_client_kept(fake_rtmidi):
+    outputs = PortLister(lambda: fake_rtmidi.MidiOut())
+    assert [outputs() for _ in range(100)] == [[]] * 100  # (looked for every 3 s: one client for all of them)
+    fake_rtmidi.outputs = ["CASIO USB-MIDI"]
+    assert outputs() == ["CASIO USB-MIDI"] and len(fake_rtmidi.made) == 1  # (one plugged in later: seen)
+
+    def gone():
+        raise RuntimeError("MidiOutAlsa::getPortCount")
+    fake_rtmidi.made[0].get_ports = gone  # failing: deleted, and another made next time
+    with pytest.raises(RuntimeError):
+        outputs()
+    assert not fake_rtmidi.live and outputs() == ["CASIO USB-MIDI"] and len(fake_rtmidi.live) == 1
+    outputs.close()
+    assert not fake_rtmidi.live and not fake_rtmidi.misused

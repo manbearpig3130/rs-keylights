@@ -78,7 +78,10 @@ class _Client:
 
 @pytest.fixture
 def fake_rtmidi(monkeypatch: pytest.MonkeyPatch) -> FakeRtmidi:
-    """python-rtmidi as the stand-in."""
+    """python-rtmidi as the stand-in, and the page's list of MIDI outputs a new one, asking it."""
+    from rs_keylights import gui, keyboard
+
     fake = FakeRtmidi()
     monkeypatch.setitem(sys.modules, "rtmidi", fake)
+    monkeypatch.setattr(gui, "midi_outputs", keyboard.PortLister(keyboard._default_midi_out))
     return fake
