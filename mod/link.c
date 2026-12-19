@@ -419,8 +419,8 @@ struct int_search {
 
 static int ints_in_page(uintptr_t at, const uint64_t *page, size_t size, void *user) {
     struct int_search *search = user;
-    if (at >= (uintptr_t)g_hits && at < (uintptr_t)(g_hits + MOST_HITS))
-        return 0;  // (its own: the hits)
+    if (at + size > (uintptr_t)g_hits && at < (uintptr_t)(g_hits + MOST_HITS))
+        return 0;  // (its own: the hits; any page of them, the first too, which glibc's malloc doesn't start them on)
     const int32_t *ints = (const int32_t *)page;
     const double *doubles = (const double *)page;
     size_t width = g_hit_doubles ? 8 : 4;
