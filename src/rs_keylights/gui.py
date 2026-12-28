@@ -42,7 +42,8 @@ from .parts import (CHANNELS_USED_UP, DRUMS, DrumVoices, Part, PlanCache, Planne
 from .player import Track, squeal_bends
 from .priority import settle
 from .session import Following, Playback
-from . import chartsync, favorites, gameparts, gamestems, homes, melody, sides, splitserver, stems, tonecheck, warmup
+from . import (chartsync, favorites, gameparts, gamestems, homes, melody, roformer, sides, splitserver, stems, tonecheck,
+               warmup)
 from .listeners import Broadcast, InputTap, ListeningPage
 from .songaudio import SongAudio, song_samples
 from .listen import BASS_LOWEST, DEVICE as GUITAR_INPUT, LOWEST, Listener, OnsetListener
@@ -2312,10 +2313,16 @@ class Gui:
 
     def split_server_log(self, since: int = 0) -> dict[str, Any]:
         """What the split server's printed since line since, and what it's splitting now (splitserver.log), for the
-        page's view of its output; or why not ("error": none set, not answering, or a copy from before it)."""
+        page's view of its output; or why not ("error": not answering, or a copy from before it). None set, or one
+        that didn't answer and a song being split here instead: what splitting on this computer's printed
+        (roformer.LOG). "of": whose lines they are (their numbers are its own)."""
         server = self.settings["split_server"]
-        if server is None:
-            return {"lines": [], "next": since, "working": None, "error": "No split server set"}
+        here = roformer.LOG.since(since)
+        if server is None or here["working"]:
+            return {**here, "of": "", "error": None}
+        return {**self._split_server_said(server, since), "of": server["url"]}
+
+    def _split_server_said(self, server: dict[str, str], since: int) -> dict[str, Any]:
         try:
             return {**splitserver.log(server["url"], server["key"], since), "error": None}
         except splitserver.Unreachable as exc:

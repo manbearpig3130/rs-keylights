@@ -126,6 +126,7 @@ import numpy as np
 args = sys.argv[1:]
 json.dump(args, open({str(tmp_path / "asked.json")!r}, "w"))
 out, parts = args[args.index("--out") + 1], args[args.index("--parts") + 1].split(",")
+print("BS-RoFormer SW on a stand-in", flush=True)
 with wave.open(args[args.index("--split") + 1]) as w:
     pcm = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).reshape(-1, 2)
 for k, part in enumerate(parts):
@@ -142,6 +143,7 @@ for k, part in enumerate(parts):
         soundfile.write(f"{{out}}/{{part}}.flac", (pcm // (k + 2)).astype(np.int16), {rate}, format="FLAC",
                         subtype="PCM_16")
 open(f"{{out}}/progress", "w").write("1.0000")
+print("Split in 0 s", end="")
 """)
     python.chmod(0o755)
     assert roformer.ready()
@@ -149,7 +151,12 @@ open(f"{{out}}/progress", "w").write("1.0000")
     cache, kit = tmp_path / "stems", tmp_path / "kit"
     kit.mkdir()
     far = []
+    monkeypatch.setattr(roformer, "LOG", roformer.SplitLog())
     assert stems.make(ref, tmp_path, cache=cache, progress=far.append, separator=stems.ROFORMER, kit_out=kit) == []
+    said = roformer.LOG.since(0)  # (its name, and what it printed, for the page: each line once, its last without its end too)
+    assert [line[2] for line in said["lines"]][1:] == ["BS-RoFormer SW on a stand-in", "Split in 0 s"]
+    assert said["lines"][0][2] == f"{ref.title}: splitting it on this computer"
+    assert said["next"] == 3 and said["working"] is None and roformer.LOG.since(3)["lines"] == []
     asked = json.loads((tmp_path / "asked.json").read_text())
     assert asked[:4] == ["-I", str(server), "--serve", "--data"] and asked[asked.index("--device") + 1] == "auto"
     assert asked[asked.index("--parts") + 1] == ",".join(stems.SEPARATED)  # (no DrumSep, no RMVPE: the parts alone)

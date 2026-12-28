@@ -2,10 +2,14 @@ from __future__ import annotations
 
 import os
 import tempfile
+import threading
+import time
 import wave
+from collections import deque
+from contextlib import contextmanager
 from importlib.resources import files
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable, Iterator
 
 from . import homes
 from .library import ArrangementRef
@@ -44,6 +48,36 @@ def script() -> Path:
     """The split server (Linux splits with its --split): RS_KEYLIGHTS_SPLIT_SERVER, else this checkout's."""
     return Path(os.environ.get("RS_KEYLIGHTS_SPLIT_SERVER") or
                 Path(__file__).resolve().parents[2] / "tools" / "rs-keylights-split-server.py")
+
+
+class SplitLog:
+    """What splitting on this computer's printed (its last KEPT lines, numbered from 1), and the song being split now
+    and how far: as a split server's log (splitserver.log), for the page's view of it."""
+
+    KEPT = 300
+
+    def __init__(self) -> None:
+        self._lines: deque[tuple[int, str, str]] = deque(maxlen=self.KEPT)
+        self._count = 0
+        self._working: dict[str, Any] | None = None
+        self._lock = threading.Lock()
+
+    def add(self, text: str) -> None:
+        with self._lock:
+            self._count += 1
+            self._lines.append((self._count, time.strftime("%H:%M:%S"), text))
+
+    def progress(self, song: str | None, done: float = 0.0) -> None:
+        with self._lock:
+            self._working = {"job": song, "progress": round(done, 3)} if song else None
+
+    def since(self, n: int) -> dict[str, Any]:
+        with self._lock:
+            return {"lines": [list(line) for line in self._lines if line[0] > n], "next": self._count,
+                    "working": dict(self._working) if self._working else None}
+
+
+LOG = SplitLog()
 
 
 def ready(tools: Path | None = None) -> bool:
@@ -102,7 +136,8 @@ def make(ref: ArrangementRef, game_dir: Path, tools: Path | None = None, cache: 
             pieces = list(stems.KIT) if kit_out is not None and (tools / "model" / KIT_CHECKPOINT).exists() else []
             if kit_out is not None and melody and (tools / "model" / MELODY_CHECKPOINT).exists():
                 pieces.append("melody")
-            made = _split_here(tools, work / "song.wav", out, [*stems.SEPARATED, *pieces], progress)
+            with _logged(ref, progress) as logged:
+                made = _split_here(tools, work / "song.wav", out, [*stems.SEPARATED, *pieces], logged)
         wavs = {}
         if made is not None:  # (its FLACs, each read back as it was made; the kit's pieces to kit_out)
             if "melody" in made and kit_out is not None:
@@ -118,15 +153,17 @@ def make(ref: ArrangementRef, game_dir: Path, tools: Path | None = None, cache: 
             model = tools / COMPILED if (tools / COMPILED).is_dir() else tools / MODEL
             worker = files("rs_keylights").joinpath("roformer_worker.py")
 
-            def along(_took: float) -> None:
-                try:
-                    k, n = (int(v) for v in (out / "progress").read_text().split())
-                except (OSError, ValueError):
-                    return
-                progress(stems.SEPARATING * k / max(n, 1))
+            with _logged(ref, progress) as logged:
+                def along(_took: float) -> None:
+                    try:
+                        k, n = (int(v) for v in (out / "progress").read_text().split())
+                    except (OSError, ValueError):
+                        return
+                    logged(stems.SEPARATING * k / max(n, 1))
 
-            stems._run([str(tools / "venv" / "bin" / "python"), "-I", str(worker), str(model), str(work / "song.wav"),
-                        str(out), *stems.SEPARATED], dict(os.environ), "Separating it with BS-RoFormer SW", along)
+                stems._run([str(tools / "venv" / "bin" / "python"), "-I", str(worker), str(model), str(work / "song.wav"),
+                            str(out), *stems.SEPARATED], dict(os.environ), "Separating it with BS-RoFormer SW",
+                            along, LOG.add)
             for stem in stems.SEPARATED:
                 raw = out / f"{stem}.raw"
                 part = np.fromfile(raw, dtype=np.int16)
@@ -140,6 +177,27 @@ def make(ref: ArrangementRef, game_dir: Path, tools: Path | None = None, cache: 
         stems.store(ref, {stem: wav for stem, wav in wavs.items() if stem not in pieces}, rate, stems.ROFORMER, cache,
                     progress, stems.SEPARATING)
     return pieces if made is not None else []
+
+
+@contextmanager
+def _logged(ref: ArrangementRef, progress: Callable[[float], None]) -> Iterator[Callable[[float], None]]:
+    """A song split on this computer, in LOG: its name, how far (the progress given, passed on), and its end."""
+    from . import stems
+    song = ref.title  # ("Artist - Song")
+
+    def far(done: float) -> None:
+        LOG.progress(song, min(done / stems.SEPARATING, 1.0))  # (the rest: keeping its parts)
+        progress(done)
+
+    LOG.add(f"{song}: splitting it on this computer")
+    LOG.progress(song)
+    try:
+        yield far
+    except Exception as exc:
+        LOG.add(f"{song}: not split: {(str(exc).splitlines() or [type(exc).__name__])[0]}")
+        raise
+    finally:
+        LOG.progress(None)
 
 
 def _split_here(tools: Path, song: Path, out: Path, parts: list[str],
@@ -157,7 +215,7 @@ def _split_here(tools: Path, song: Path, out: Path, parts: list[str],
 
     stems._run([str(tools / "venv" / "bin" / "python"), "-I", str(script()), "--serve", "--data", str(tools),
                 "--device", "auto", "--split", str(song), "--out", str(out), "--parts", ",".join(parts)],
-               dict(os.environ), "Separating it with BS-RoFormer SW", along)
+               dict(os.environ), "Separating it with BS-RoFormer SW", along, LOG.add)
     made = {part: out / (f"{part}.json" if part == "melody" else f"{part}.flac") for part in parts}
     missing = [part for part, path in made.items() if not path.exists()]
     if missing:

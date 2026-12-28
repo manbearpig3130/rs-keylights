@@ -272,17 +272,35 @@ def mix_weights(levels: dict[str, float]) -> dict[str, float]:
     return {"song": other, **{stem: levels.get(stem, 1.0) - other for stem in ALL if stem != "other"}}
 
 
-def _run(args: list[str], env: dict[str, str], what: str, along: Callable[[float], None] | None = None) -> None:
+def _run(args: list[str], env: dict[str, str], what: str, along: Callable[[float], None] | None = None,
+         said: Callable[[str], None] | None = None) -> None:
+    """A tool run to its end (its output in the error, if it fails); every PROGRESS_EVERY along called, and each line
+    it's printed since given to said."""
     with tempfile.TemporaryFile("w+") as out:
         started = time.monotonic()
+        read, rest = 0, b""
+
+        def hear(last: bool = False) -> None:
+            nonlocal read, rest
+            if said is None:
+                return
+            while new := os.pread(out.fileno(), 1 << 16, read):  # (its place in the file is the tool's too: not moved)
+                read += len(new)
+                rest += new
+            *lines, rest = rest.split(b"\n")
+            for line in [*lines, rest] if last and rest else lines:
+                said(line.decode(errors="replace").rstrip("\r"))
+
         tool = subprocess.Popen(drums.in_background(args), env=env, stdout=out, stderr=subprocess.STDOUT, text=True)
         while True:
             try:
                 code = tool.wait(drums.PROGRESS_EVERY)
                 break
             except subprocess.TimeoutExpired:
+                hear()
                 if along is not None:
                     along(time.monotonic() - started)
+        hear(last=True)
         if code != 0:
             out.seek(0)
             raise StemsError(f"{what} failed: {out.read().strip()[-300:]}")

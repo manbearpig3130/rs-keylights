@@ -126,7 +126,7 @@ def test_bs_roformer_splits_on_the_server_given_else_here(server, tmp_path, monk
                    server={"url": url, "key": "another"})
     calls = []  # (set up here: not answering, here instead)
 
-    def run(args, env, what, along=None):  # (its own Python here: each part, the song as it is)
+    def run(args, env, what, along=None, said=None):  # (its own Python here: each part, the song as it is)
         calls.append(what)
         if what == "Separating it with BS-RoFormer SW" and "--split" in args:  # (Linux: the server's --split)
             out, parts = Path(args[args.index("--out") + 1]), args[args.index("--parts") + 1].split(",")
@@ -294,10 +294,18 @@ def test_what_the_server_prints_and_how_far_it_is_are_asked_for_from_a_line_on(s
     (tmp_path / "game").mkdir()
     gui = Gui(SongIndex(tmp_path / "game", tmp_path / "index.json"), settings_file=tmp_path / "gui.json",
               list_ports=list, other_follow=lambda: False)
-    assert gui.split_server_log()["error"] == "No split server set"
+    here = roformer.SplitLog()  # (none set: what splitting here prints)
+    monkeypatch.setattr(roformer, "LOG", here)
+    here.add("BS-RoFormer SW on cpu")
+    said = gui.split_server_log()
+    assert said["error"] is None and said["of"] == "" and said["lines"][0][2] == "BS-RoFormer SW on cpu"
     gui.set_split_server({"url": url, "key": "the-key"})
     said = gui.split_server_log(log.count - 1)
     assert said["error"] is None and [line[2] for line in said["lines"]] == [f"line {server_script.LOG_KEPT + 4}"]
+    assert said["of"] == url
+    here.progress("a song", 0.5)  # (split here all the same, the server not answering when it started: this one's)
+    assert gui.split_server_log()["working"] == {"job": "a song", "progress": 0.5}
+    here.progress(None)
     monkeypatch.setattr(splitserver, "log", lambda *a, **k: (_ for _ in ()).throw(splitserver.SplitServerError(
         "No such thing")))  # (a copy of the script from before it)
     assert "copy the new one" in gui.split_server_log()["error"]

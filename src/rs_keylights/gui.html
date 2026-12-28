@@ -4776,7 +4776,7 @@ async function setSplitServer(change) {  // (then the song again: what the serve
 // The split server's output (what it prints in its own terminal, its last few hundred lines), while it's opened:
 // asked again every second, from the line after the last shown; the song it's splitting now and how far, under it.
 // GET /api/stems/server/log
-let serverLogNext = 0, serverLogTimer = null;
+let serverLogNext = 0, serverLogOf = null, serverLogTimer = null;
 async function followServerLog() {
   clearTimeout(serverLogTimer);
   const box = $("splitServer");
@@ -4784,9 +4784,13 @@ async function followServerLog() {
   try {
     const d = await api(`/api/stems/server/log?since=${serverLogNext}`);
     const pre = $("splitServerLines");
-    if (d.next < serverLogNext) {  // (it started again: its lines from 1)
+    const other = serverLogOf !== null && d.of !== serverLogOf;  // (another's: a server set, or this computer's own)
+    serverLogOf = d.of;
+    if (other || d.next < serverLogNext) {  // (or it started again: its lines from 1, asked for next)
       pre.textContent = "";
       serverLogNext = 0;
+      if (other) d.lines = [];
+      d.next = other || !d.lines.length ? 0 : d.next;
     }
     if (d.lines.length) {
       const atEnd = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 24;
