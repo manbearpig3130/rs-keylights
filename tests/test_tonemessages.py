@@ -228,7 +228,7 @@ def test_the_song_tones_follow_the_game_each_tone_its_program_a_little_early(tmp
     assert at(55.0, "s_rhythm") == POLL and out.taken() == [[0xC0, 9]]
     assert at(2.0, None) == IDLE and said[-1] == "No song"
     assert at("gone") == NO_GAME and said[-1].startswith("Rocksmith isn't answering")
-    assert at(1.0, "") == NO_GAME and "make install" in said[-1]
+    assert at(1.0, "") == NO_GAME and "make -C mod install" in said[-1]
 
 
 def test_a_changed_mapping_describes_the_song_again_and_an_unknown_arrangement_is_looked_for_once(tmp_path):
