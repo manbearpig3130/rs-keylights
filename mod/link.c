@@ -1,4 +1,8 @@
-// riffloop: an RS Re-ARMed mod that makes a range of your own, to the millisecond, a phrase of its own for Riff
+// rs-keylights' mod in the game (RS Re-ARMed's): what its page and Launchkey know of the game and do there. Until it
+// moved here it was riffloop (rearmed-sidekicks), after the first thing it did. What it's asked by keeps that name (its
+// socket, port, settings and answers), so an rs-keylights and a mod of different ages still know each other.
+//
+// An RS Re-ARMed mod that makes a range of your own, to the millisecond, a phrase of its own for Riff
 // Repeater to loop: rs-keylights' A-B loop (set on its Launchkey), or anything else that sends it one.
 //
 // Riff Repeater loops the phrases picked in its menu, from the first one's start to the last one's end, as the
@@ -121,7 +125,11 @@
 #include "linux/mach_compat.h"  // (Mach's memory calls, as rearmed-mods' Linux build has them)
 #endif
 
-#define LOG_PREFIX "[riffloop] "
+#ifndef MOD_NAME  // (the Makefile's: its file's name, and the one before)
+#define MOD_NAME "rs-keylights-link"
+#define MOD_WAS "riffloop"
+#endif
+#define LOG_PREFIX "[" MOD_NAME "] "
 #define DEFAULT_PORT 9939
 #define GAME_FRAME 0x10017a020  // the hook points' addresses in the macOS game, for builds that find them so
 #define RR_SPEED_RATIO 0x1002ddd70  // (rc_hook_add; later ones by name too)
@@ -2609,8 +2617,36 @@ static int listen_socket(void) {
 }
 #endif
 
+// Its file under its earlier name, installed too: both would hook the same calls and mix the song's parts twice. Looked
+// for where this one's file is, and in the folders above (the loader's copies are two down); its path, or NULL
+static const char *earlier_one(void) {
+#ifdef __APPLE__
+    static const char *const places[] = {"", "../", "../../", "live/"};
+    const char *ext = ".dylib";
+#else
+    static const char *const places[] = {""};
+    const char *ext = ".so";
+#endif
+    static char path[4096];
+    Dl_info me;
+    const char *slash;
+    if (!dladdr((void *)earlier_one, &me) || !me.dli_fname || !(slash = strrchr(me.dli_fname, '/')))
+        return NULL;
+    for (size_t i = 0; i < sizeof places / sizeof *places; i++) {
+        int n = snprintf(path, sizeof path, "%.*s/%s" MOD_WAS "%s", (int)(slash - me.dli_fname), me.dli_fname, places[i], ext);
+        if (n > 0 && (size_t)n < sizeof path && access(path, F_OK) == 0)
+            return path;
+    }
+    return NULL;
+}
+
 // Started: by its constructor, loaded by the game; by the loader (rearmed_loader.h), loaded by it
 static int start(void) {
+    const char *earlier = earlier_one();
+    if (earlier) {
+        fprintf(stderr, LOG_PREFIX "keeping off: this mod's earlier version is installed too. Take it out: %s\n", earlier);
+        return -1;
+    }
     uint64_t *slide = dlsym(RTLD_DEFAULT, "rc_slide");
     if (!slide || (!g_loader && !dlsym(RTLD_DEFAULT, "rc_hook_add_name") && !dlsym(RTLD_DEFAULT, "rc_hook_add"))) {
         fprintf(stderr, LOG_PREFIX "not an RS Re-ARMed game with mods (1.2.0 or later): off\n");
@@ -2667,7 +2703,7 @@ static int start(void) {
     return 0;
 }
 
-__attribute__((constructor)) static void riffloop_load(void) {
+__attribute__((constructor)) static void link_load(void) {
     if (!dlsym(RTLD_DEFAULT, "rearmed_loader"))  // (with the loader there, it starts it)
         start();
 }

@@ -1,6 +1,6 @@
 // Apple's <mach/mach.h> and <mach/mach_vm.h> for Linux, as far as riffloop uses them: the game's memory read
 // without a fault (process_vm_readv on this process), and what is mapped where (/proc/self/maps). From
-// rearmed-mods' Linux compat (linux/compat.c, compat/mach; MIT), here in one header of static functions: riffloop
+// rearmed-mods' Linux compat (linux/compat.c, compat/mach; MIT: LICENSE here), here in one header of static functions: riffloop
 // is one file, built with -fvisibility of its own.
 #ifndef RIFFLOOP_MACH_COMPAT_H
 #define RIFFLOOP_MACH_COMPAT_H

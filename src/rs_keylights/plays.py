@@ -14,7 +14,7 @@ from .riffloop import RiffLoop
 from .sng import Note
 
 # What you hit and missed as you play: the game counts your hits and misses (its note statistics, read each frame by
-# RS Re-ARMed's riffloop mod, each change with the song's time), and a run's changes are kept here as you play, a
+# the rs-keylights mod in RS Re-ARMed, each change with the song's time), and a run's changes are kept here as you play, a
 # file each (the arrangement, when it started, and each change: the song's time, hits and misses then). Matched to
 # the chart's notes (judge), they say which notes you hit and missed: each hit counted is the note nearest its time,
 # each miss the earliest note not counted yet before it (the game counts a miss once its note's gone by).

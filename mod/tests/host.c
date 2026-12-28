@@ -284,7 +284,7 @@ int main(int argc, char **argv) {
 #endif
     void *mod;
     if (argc != 2 || !(mod = dlopen(argv[1], RTLD_NOW | RTLD_GLOBAL))) {
-        fprintf(stderr, "usage: riffloop_host riffloop.dylib|riffloop.so (%s)\n", dlerror());
+        fprintf(stderr, "usage: host MOD (%s)\n", dlerror());
         return 2;
     }
     (void)mod;  // (on Linux, its stop and start called: below)
@@ -869,7 +869,7 @@ int main(int argc, char **argv) {
     log[got > 0 ? got : 0] = 0;
     close(log_fd);
     unlink(log_path);
-    check(strstr(log, "[riffloop] can't listen on ") && strstr(log, "longer than 107 bytes") &&
+    check(strstr(log, "] can't listen on ") && strstr(log, "longer than 107 bytes") &&
               lstat(long_path, &st) != 0, "a path too long for a unix socket: refused, said in the log");
 #endif
     return g_failed;

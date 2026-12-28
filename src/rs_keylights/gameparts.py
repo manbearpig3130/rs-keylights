@@ -8,7 +8,7 @@ from typing import Any, Sequence
 from . import stems
 from .library import ArrangementRef
 
-# A song's parts (stems) in the game's own song: the riffloop mod (rearmed-sidekicks) mixes them into the game's song
+# A song's parts (stems) in the game's own song: the rs-keylights mod (mod/) mixes them into the game's song
 # as it plays, each at a level of its own, so the stem mixer (the Launchkey's, the page's, the game's MIXER's stem
 # page) works on the game's song while following as it does on the song's audio here. Its file, written here and
 # mapped there: "RSKPARTS", then little-endian u32s: version, the song's .wem's file ID (the number Wwise streams it

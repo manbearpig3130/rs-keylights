@@ -78,7 +78,7 @@ TONE_FIELDS = ("tone", "mute_tone", "pinch_tone")  # a set of tones: these tone 
 PART_FIELDS = (*TONE_FIELDS, "follow_tones")  # and whether its tone follows the song's (False: it stays)
 SAME_TONE = 0  # palm mutes or pinch harmonics with the tone the rest has (over a default for them)
 SLOTS = 8  # a song's arrangements with volumes of their own, by their place in it (the same in every song)
-GAME_TIME_EVERY = 0.05  # seconds: the game's time asked of its riffloop mod at most this often
+GAME_TIME_EVERY = 0.05  # seconds: the game's time asked of its rs-keylights mod at most this often
 GAME_PARTS_AGAIN = 2.0  # seconds before the song's parts are handed to the game's mod again, if it's lost them
 GAME_PARTS_RETRY = 10.0  # seconds before the song's parts are made ready for the game again after that failed (memory
 GAME_PARTS_TRIES = 3  # short just after a split, say: its drum part being made too), so many times at most
@@ -86,7 +86,7 @@ GAME_PART_LABELS = {"drums": "DRUMS", "bass": "BASS", "guitar": "GUITAR", "vocal
                     "other": "OTHER", "lead": "LEAD", "rhythm": "RHYTHM"}  # (the game's MIXER's stem page's columns, the song's parts)
 GAME_PART_KINDS = {"drums": "drums", "bass": "bass", "guitar": "guitar", "vocals": "vocals", "piano": "keys",
                    "other": "other", "lead": "lead", "rhythm": "rhythm"}  # (their colours there)
-GAME_MIXER_SCREEN = "RSKeylights_Mixer"  # the riffloop mod's MIXER in the game (from Learn a Song's pause menu: the
+GAME_MIXER_SCREEN = "RSKeylights_Mixer"  # the rs-keylights mod's MIXER in the game (from Learn a Song's pause menu: the
 # Launchkey's mixer page, its own movie)
 GAME_MIXER_SCREENS = (GAME_MIXER_SCREEN, "RSKeylights_Stems", "RSKeylights_Tones")  # (its STEM MIXER: the MIXER
 # on its other page; and TONES: each part's tone)
@@ -547,7 +547,7 @@ class Gui:
         self._names_error: str | None = None  # (why the presets' names couldn't be read from it, last time)
         threading.Thread(target=self._read_pedal_names, name="rs-keylights pedal names", daemon=True).start()
         self.pedal_tones = pedal_tones_factory(self.pedal.name)  # and its preset for each of a song's tones
-        # Following, the loop is Rocksmith's: its Riff Repeater loops it (RS Re-ARMed's riffloop mod), for the song
+        # Following, the loop is Rocksmith's: its Riff Repeater loops it (the rs-keylights mod in RS Re-ARMed), for the song
         # it was set for (another followed, or following stopped: Riff Repeater's own again)
         self._riff_loop = riff_loop or RiffLoop()
         self._recorder = Recorder(self._riff_loop)  # (the hits and misses counted as you play, kept)
@@ -3343,7 +3343,7 @@ class Gui:
         return None
 
     def _game_mixer(self, followed: dict[str, Any] | None, said: GameLoop | None) -> None:
-        """Following, RS-Keylights' MIXER and TONES in the game (the riffloop mod's menus, from Learn a Song's
+        """Following, RS-Keylights' MIXER and TONES in the game (the rs-keylights mod's menus, from Learn a Song's
         pause menu): while one shows, what's done there done here first (a slider moved, a row's mute turned over:
         Return on it, a tone stepped: Left/Right; the Launchkey's mixer and the page follow); then their rows sent as
         they change here (the song's arrangements, by their place, its drums, and the Launchkey keys')."""
@@ -3578,7 +3578,7 @@ class Gui:
         return bool(moved)
 
     def game_time(self) -> float | None:
-        """Following, where the game's song is, exactly, as its riffloop mod sees it (asked at most every
+        """Following, where the game's song is, exactly, as its rs-keylights mod sees it (asked at most every
         GAME_TIME_EVERY); None without the mod (or before it's seen the song play)."""
         now = time.monotonic()
         asked, at = self._game_time
@@ -3595,7 +3595,7 @@ class Gui:
         return at
 
     def game_state(self) -> str | None:
-        """Following, whether the game's song is "playing" or "paused", as its riffloop mod sees the game's screen
+        """Following, whether the game's song is "playing" or "paused", as its rs-keylights mod sees the game's screen
         (asked at most every GAME_TIME_EVERY); None on neither (a menu), or without the mod."""
         self.game_time()
         said = self._game_said
@@ -3798,7 +3798,7 @@ class Gui:
 
     def game_music(self) -> int | None:
         """Following, the game's Music volume (its mixer's: the song, 0 to 100) as the game has it, through its
-        riffloop mod (asked at most every GAME_TIME_EVERY); muted here, the level it goes back to; None without the
+        rs-keylights mod (asked at most every GAME_TIME_EVERY); muted here, the level it goes back to; None without the
         mod, or one that hasn't it."""
         self.game_time()
         said = self._game_said
@@ -3834,7 +3834,7 @@ class Gui:
         self._riff_loop.kpage(page)
 
     def set_game_music(self, body: dict[str, Any]) -> dict[str, Any]:
-        """Following, the game's Music volume set, through its riffloop mod: "level" (0 to 100), "step" (up or
+        """Following, the game's Music volume set, through its rs-keylights mod: "level" (0 to 100), "step" (up or
         down from where the game has it), or "mute" (true: at 0 in the game, its level kept; false: back to it; muted,
         a level is kept for then, as an arrangement's volume is). It's the game's own mixer setting, as its mixer menu
         sets it. The level it's at (muted: kept), and whether it's muted."""
@@ -3852,7 +3852,7 @@ class Gui:
                 now = self.game_music()
             if now is None:
                 raise GuiError("Rocksmith didn't answer" if self._game_said is None else
-                               "Music volume: update the riffloop mod")
+                               "Music volume: update the rs-keylights mod")
             level = now
             if "mute" in body:
                 muted = bool(body["mute"])
@@ -3860,9 +3860,9 @@ class Gui:
                 level = min(max(now + _number(body.get("step", 0), "step", -100, 100), 0), 100)
         said = self._riff_loop.music(0 if muted else round(level))
         if said is None:
-            raise GuiError("Rocksmith didn't answer: needs its riffloop mod")
+            raise GuiError("Rocksmith didn't answer: needs its rs-keylights mod")
         if said.music is None:
-            raise GuiError("Music volume: update the riffloop mod")
+            raise GuiError("Music volume: update the rs-keylights mod")
         self._game_music_kept = round(level) if muted else None
         self._game_time, self._game_said = (time.monotonic(), said.time), said
         return {"music": round(level) if muted else round(said.music), "muted": muted}
@@ -3888,7 +3888,7 @@ class Gui:
         """The A-B loop of the song playing (else the active one), its ends on the song's beats: "a" and "b" each a
         time (seconds), "here" (where the song is) or None (none); "move_a" and "move_b" beats to move one by (from
         where the song is, without it), "move_a_bars" and "move_b_bars" bars (to the bar lines); "section" loops the section the song is in (or, looping it already, stops);
-        and "on"; following, "riff" opens the game's Riff Repeater on it too (the riffloop mod: its menu with the loop
+        and "on"; following, "riff" opens the game's Riff Repeater on it too (the rs-keylights mod: its menu with the loop
         picked, for its Start). The end without the start: the start is its section's. The start moved to or past the end, the
         end goes (moved by beats, it stops a beat before). Playing, the song goes back to a little before the
         start each time it reaches the end. Its ends, and whether it's on."""
@@ -3963,7 +3963,7 @@ class Gui:
 
     def loop_info(self, sid: str | None) -> dict[str, Any]:
         """The loop of a song (None: the song followed, else playing, else the active one): its start, end, and
-        whether it's on; following, what the game's riffloop mod said last too (game: answered, it has the hook
+        whether it's on; following, what the game's rs-keylights mod said last too (game: answered, it has the hook
         point it needs, Riff Repeater was on)."""
         with self._lock:
             loop = self._loop
@@ -3977,7 +3977,7 @@ class Gui:
             return {"a": loop["a"], "b": loop["b"], "on": loop["on"], **game}
 
     def set_game_riff(self, body: dict[str, Any]) -> dict[str, Any]:
-        """Following, Riff Repeater's settings, through the game's riffloop mod: "speed" (percent: its
+        """Following, Riff Repeater's settings, through the game's rs-keylights mod: "speed" (percent: its
         Accelerator's start, and where it is), "accelerator" (on: a little faster each time through) and "passes"
         (times through before each speed-up). The settings as set here, and whether the game answered."""
         with self._lock:
@@ -4050,9 +4050,9 @@ class Gui:
         if following:
             said = self._riff_loop.status()
             if said is None:
-                raise GuiError("Rocksmith didn't answer: needs its riffloop mod")
+                raise GuiError("Rocksmith didn't answer: needs its rs-keylights mod")
             if said.screen is None:
-                raise GuiError("Rocksmith's riffloop mod is too old: update it")
+                raise GuiError("Rocksmith's rs-keylights mod is too old: update it")
             if not (said.playing or said.paused):
                 raise GuiError(f"Rocksmith isn't playing a song ({said.screen})")
             (self._riff_loop.resume if said.paused else self._riff_loop.pause)()
@@ -4075,7 +4075,7 @@ class Gui:
         return "playing"
 
     def game_key(self, name: str) -> int:
-        """Following, a key typed in Rocksmith (its riffloop mod's: up, down, enter, escape...), as on the computer's
+        """Following, a key typed in Rocksmith (its rs-keylights mod's: up, down, enter, escape...), as on the computer's
         keyboard: its menus from a remote. How many keys it has still to type (this one too)."""
         with self._lock:
             session = self._session
@@ -4083,9 +4083,9 @@ class Gui:
             raise GuiError("Follow Rocksmith first")
         said = self._riff_loop.key(name)
         if said is None:
-            raise GuiError("Rocksmith didn't answer: needs its riffloop mod")
+            raise GuiError("Rocksmith didn't answer: needs its rs-keylights mod")
         if said.screen is None:
-            raise GuiError("Rocksmith's riffloop mod is too old: update it")
+            raise GuiError("Rocksmith's rs-keylights mod is too old: update it")
         return said.keys
 
     def remote_stop(self) -> str:

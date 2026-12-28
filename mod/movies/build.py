@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""build.py [GAME_DIR]: makes riffloop's menu movies from the player's own game and puts them in GAME_DIR/rs-keylights/.
+"""build.py [GAME_DIR]: makes the mod's menu movies from the player's own game and puts them in GAME_DIR/rs-keylights/.
 
 Each movie is one of the game's (gfxassets/views/<name>.gfx in its static.psarc, read with RS Re-ARMed's cache_overlay.py,
 installed beside the game) with our scene in place of its own and our functions added to its first frame, compiled by

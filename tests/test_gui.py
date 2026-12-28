@@ -717,7 +717,7 @@ def test_a_remote_plays_pauses_moves_and_follows(server, no_real_game_loop):
     assert call(server, "/api/state")[1]["remote"] == {"speed": 1.2, "position": None, "busy": True}
     assert gui.toggle_follow() is True and gui.remote_info()["mode"] == "follow"
     assert gui.remote_info()["connected"] is not True  # (no RS Companion here: not reached, or not tried yet)
-    game = no_real_game_loop[-1]  # (the game's riffloop mod: on a song's screen, playing it)
+    game = no_real_game_loop[-1]  # (the game's rs-keylights mod: on a song's screen, playing it)
     assert gui.remote_info()["state"] == "playing" and gui.remote_info()["paused"] is False
     assert gui.remote_play() == "paused" and game.sent[-1] == ("pause",)  # following: the game's song paused
     assert gui.remote_info()["state"] == "paused" and gui.remote_info()["paused"] is True  # (however it was)
@@ -1604,7 +1604,7 @@ def test_following_the_games_music_volume_is_read_and_set_through_its_mod(server
     game.music_level = None  # (a mod without it)
     gui._game_time = (-math.inf, None)
     assert gui.remote_info()["music"] is None
-    assert "update the riffloop mod" in call(server, "/api/game/music", {"step": 1})[1]["error"]
+    assert "update the rs-keylights mod" in call(server, "/api/game/music", {"step": 1})[1]["error"]
 
 
 def test_following_riff_repeaters_speed_is_the_games_whoever_set_it(server):

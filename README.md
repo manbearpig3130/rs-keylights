@@ -93,7 +93,7 @@ for the microphone, which the Guitar card and warm-ups use.
 ### On Linux
 
 rs-keylights runs on Linux (x86-64) with [RS Re-ARMed's Linux edition](https://github.com/bbelgg/rs-rearmed) and the
-riffloop mod's Linux build (rearmed-sidekicks: `riffloop.so` in `~/.local/share/rs-rearmed/mods/`).
+rs-keylights mod in the game: `make -C mod install` (see [mod/README.md](mod/README.md)).
 
 ```sh
 tools/linux-setup.sh --drums --desktop
@@ -434,7 +434,7 @@ Starting the warm-up stops a song playing or following, and playing a song stops
 
 It knows where the game is in one of two ways:
 
-- **With RS Re-ARMed's riffloop mod** ([rearmed-sidekicks](https://github.com/manbearpig3130/rearmed-sidekicks)), it
+- **With the rs-keylights mod in RS Re-ARMed** ([mod/](mod/README.md)), it
   asks the game itself, 50 times a second, where the song is and which arrangement is playing. This is the best
   way, and the mod also lets the Launchkey drive the game (see [The Launchkey](#the-launchkey)).
 - **Without the mod**, it reads [RS Companion](https://github.com/glebb/rs-mac-companion)'s stream overlay. Turn on
@@ -504,7 +504,7 @@ Loop points land on the nearest beat. Reaching the end, the song goes back to a 
 - Knob 5 is Riff Repeater's speed (up to 200%).
 - The bottom-left pad is its Accelerator.
 - Paused, knob 3 steps through the song as the pause screen's ← → do, and knob 4 a phrase at a time.
-- The A-B loop becomes a phrase of its own in Riff Repeater (riffloop mod). Its end set with pad 1, Riff Repeater
+- The A-B loop becomes a phrase of its own in Riff Repeater (rs-keylights mod). Its end set with pad 1, Riff Repeater
   opens with it picked: press Start, and it loops just that range. (Set another way, pick it in Riff Repeater,
   between the usual ones.)
 
@@ -528,7 +528,7 @@ controls depends on whether you're following:
 
 | | Playing a song | Following |
 |---|---|---|
-| What it mixes | the song's own audio from the Mac (🎵) | a song split here: its parts, in the game's own song (riffloop mod), as when playing it. Otherwise the game's own song's bass and guitar (rearmed-mods' Song Stems mod; without it, just its Music) |
+| What it mixes | the song's own audio from the Mac (🎵) | a song split here: its parts, in the game's own song (rs-keylights mod), as when playing it. Otherwise the game's own song's bass and guitar (rearmed-mods' Song Stems mod; without it, just its Music) |
 | Knobs | 1–6: drums, bass, guitar, vocals, keys, other | a split song: 1–6 as when playing it. Otherwise 2: bass, 3: guitar |
 | Pads, top | mute each part, its volume kept (greyed, its pad dimmed; a song not split yet: a tap splits it) | a split song: as when playing it. Otherwise mute the bass or guitar, its level kept (greyed, dimmed), and back to it; the other four pads are dim, and a tap on one splits the song |
 | Knob 7, and its pad on top | the Music: the song audio's volume, and its audio on or off | the game's Music volume, and muted or back to its level |
@@ -541,7 +541,7 @@ While a song is being split (from a pad here or from the page), the bottom of th
 small bar with its percent, on the song's screen and the stems page alike, until it's done; then its drum part being
 made, if a BS-RoFormer SW split makes it again. Anything said meanwhile shows over it for a few seconds as ever.
 
-**While following a song split here** (either separator), its parts play in the game's own song: the riffloop mod
+**While following a song split here** (either separator), its parts play in the game's own song: the rs-keylights mod
 mixes them into it as it plays, at this page's levels, the same levels as playing the song here. As the song starts,
 rs-keylights writes its parts into one file the mod maps (`~/Library/Caches/rs-keylights/game-parts`, one song's kept:
 a few seconds, about 58 MB a minute of song; a part the song hasn't, a silent one, is left out). Until then the song
@@ -556,7 +556,7 @@ tone, else the guitar. Only that part's level is heard; the other's pad is dim a
 levels are the mod's own settings in the game's `RSMods.ini`, the same as its in-game slider, and the mod reads them
 about once a second.
 
-### Driving Rocksmith (following, riffloop mod)
+### Driving Rocksmith (following, rs-keylights mod)
 
 | Control | Does |
 |---|---|
@@ -571,7 +571,7 @@ highlighted there for a second (its preview playing) becomes the song shown, on 
 song played is. That way you can set it up before you start it: its stems' levels, or splitting it on the page. A song
 split already has its parts made ready for the game then, so they're there as it starts.
 
-### In the game's pause menu (riffloop mod)
+### In the game's pause menu (rs-keylights mod)
 
 Learn a Song's pause menu gets an **RS-KEYLIGHTS** row, which opens these screens:
 
@@ -790,7 +790,7 @@ running:
 - each section's hits out of its notes;
 - the notes you missed, by time and section, with how they're played. Not following, a click goes there.
 
-Earlier runs are in the menu at the top. It needs the riffloop mod, which reads the game's note counts as you play.
+Earlier runs are in the menu at the top. It needs the rs-keylights mod, which reads the game's note counts as you play.
 Each run is kept in `~/Library/Application Support/rs-keylights/plays/`. The game only counts the notes at your
 difficulty level, so a note it doesn't count isn't listed.
 
@@ -815,7 +815,7 @@ runs dnafx-preset in its own process, so a slow pedal can't freeze the page.
 
 ### Song tones without RS Companion
 
-`rs-keylights song-tones` does what RS Companion's song tone messages do, but from the game itself (riffloop mod).
+`rs-keylights song-tones` does what RS Companion's song tone messages do, but from the game itself (rs-keylights mod).
 When an arrangement loads, it sends:
 
 - one SysEx describing its tones (each one's category: Clean, Crunch, Heavy or Lead, its effects, and the song's
@@ -1015,7 +1015,7 @@ dark for 45% of the time to it (30 to 60 ms), and repeats faster than 70 ms (`--
 other note. The lights also look a little late next to the sound, so the keys light 15 ms early
 (`--lights-early`: 10–20 ms looked in time, 40 too early).
 
-**The timing, with the riffloop mod.** Following asks the game itself, 50 times a second, over a local socket, where
+**The timing, with the rs-keylights mod.** Following asks the game itself, 50 times a second, over a local socket, where
 the song is and which arrangement is playing (named like its `.sng` file, e.g. `amonamarthwayofvikings_lead`). It
 answers in under a tenth of a millisecond, so the keys are within a frame of the game. The pause screen goes dark at
 once, and Riff Repeater's speed is measured from it. RS Companion isn't read at all then.
@@ -1036,7 +1036,7 @@ that stops as a pause and a jump as a seek. In a test with a simulated timer, th
 (95% within 15 ms). RS Companion is read on its own thread, so its larger answers (about 100 KB, album art and all)
 never hold up the notes.
 
-**Riff Repeater below about 65% speed needs a fixed RS Companion** (only without the riffloop mod). RS Companion
+**Riff Repeater below about 65% speed needs a fixed RS Companion** (only without the rs-keylights mod). RS Companion
 1.4.2 decides another song is playing after 10 s of slowed song, and stops reporting. The fix is on the
 [`fix/slow-riff-repeater`](https://github.com/manbearpig3130/rs-mac-companion/tree/fix/slow-riff-repeater) branch of
 a fork: install it with `app/build.sh --install`, then click Update in its window (with the game closed).

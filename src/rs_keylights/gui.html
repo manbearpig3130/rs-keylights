@@ -887,7 +887,7 @@
     <div id="playsSections" class="plays-sections"></div>
     <div id="playsMissed" class="plays-missed"></div>
     <div id="playsNone" class="small">Play this song in Rocksmith to see your hits and misses here as you play (the
-      game's own counts, read by RS Re-ARMed's riffloop mod and matched to the chart).</div>
+      game's own counts, read by the rs-keylights mod in RS Re-ARMed and matched to the chart).</div>
   </section>
 
   <section id="pedalTonesCard" class="card" hidden>
@@ -938,7 +938,7 @@
     <div class="card" id="followCard">
       <h3>Follow Rocksmith<button type="button" class="info" aria-label="About following Rocksmith"></button><span
         class="info-text"><span class="para">Lights the keys along with the song playing in Rocksmith, read from the
-          game by RS Re-ARMed's riffloop mod (without it, RS Companion's stream overlays must be on).</span><span
+          game by the rs-keylights mod in RS Re-ARMed (without it, RS Companion's stream overlays must be on).</span><span
         class="para">While following, the current song appears in the main panel: its other arrangements can play
           along, each with its own tones.</span></span></h3>
       <div id="otherFollow" class="note" hidden>Another <code>rs-keylights follow</code> is running (possibly the RS Re-ARMed sidekick), so both would light the keys.</div>
@@ -5451,7 +5451,7 @@ function showLoop(st) {
     return `${Math.floor(tenths / 600)}:${String(Math.floor(tenths % 600 / 10)).padStart(2, "0")}.${tenths % 10}`;
   };
   const game = loop.game;  // (following: Rocksmith's Riff Repeater loops it, as a phrase of its own)
-  const hint = !following || !loop.on || !game ? "" : !game.answered ? " · the game's riffloop mod isn't answering" :
+  const hint = !following || !loop.on || !game ? "" : !game.answered ? " · the game's rs-keylights mod isn't answering" :
     !game.hook ? " · the game needs RS Re-ARMed 1.2 or later" : " · pick it in Riff Repeater";
   $("loopText").textContent = `Loop ${end(loop.a)} – ${end(loop.b)}${hint}`;
   $("loopOn").classList.toggle("on", !!loop.on);
