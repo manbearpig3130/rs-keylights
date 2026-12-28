@@ -11,7 +11,7 @@ rs-keylights knows each key only by its SHA-256 (KNOWN) and gets the key itself,
      What's found is noted in the keys file, so it's looked for once.
 
 The charts' keys (the Mac's and the PC's) aren't in the game's files as they are, so they go in the keys file by hand
-(the README's "Keys"). A key that can't be found raises MissingKey, which says where it was looked for.
+(the README's "Keys"); on Linux they're found in rearmed-mods' library too, when that's installed in the game's mods. A key that can't be found raises MissingKey, which says where it was looked for.
 """
 
 from __future__ import annotations
@@ -46,6 +46,7 @@ KNOWN = {
     "chart-pc": ("3ccc3de4e1d18edae8cca041b0f4ef44ef72e8da2295ef3ada9d1ecb202d239b", 32, "the PC's charts (.sng)"),
 }
 IN_IMAGE = {"archive": "hex", "profile": "raw"}  # how the game's image holds them: as 64 hex digits, or as bytes
+IN_MODS = ("chart-mac", "chart-pc")  # (on Linux: as rearmed-mods' library, installed in the game's mods, holds them)
 STEP = 8  # (where a key held as bytes may start in the image: every 8th byte)
 
 _HEX64 = re.compile(rb"(?<![0-9A-Fa-f])[0-9A-Fa-f]{64}(?![0-9A-Fa-f])")
@@ -130,7 +131,7 @@ def in_image(name: str, image: Path) -> bytes | None:
     """Key NAME as the game's image (an executable) holds it, or None."""
     try:
         with open(image, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
-            if IN_IMAGE[name] == "hex":
+            if IN_IMAGE.get(name) == "hex":
                 for found in _HEX64.finditer(m):
                     key = bytes.fromhex(found.group().decode())
                     if is_key(name, key):
@@ -169,6 +170,8 @@ def _look_for(name: str) -> bytes:
     dirs = game_dirs()
     if name in IN_IMAGE:
         found = next((key for d in dirs for image in IMAGES if (key := in_image(name, d / image))), None)
+    elif name in IN_MODS and homes.LINUX:
+        found = in_image(name, REARMED / "mods" / "rearmed-mods.so")
     elif name == "archive-iv":
         archives = [d / "songs.psarc" for d in dirs] + [p for d in dirs for p in sorted(d.glob("dlc/*.psarc"))[:3]]
         found = next((iv for a in archives if a.is_file() and (iv := iv_of_archive(a, get("archive")))), None)
