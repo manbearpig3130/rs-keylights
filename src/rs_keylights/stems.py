@@ -37,6 +37,7 @@ KIT = ("kick", "snare", "toms", "hh", "ride", "crash")  # a drum part's pieces (
 # drum part, drums.make)
 STEMS_VERSION = 1
 BITRATE = partfile.BITRATE  # a part's AAC
+CACHE_ROOMY = 40_000_000_000  # (on Linux, with room on the disk: _prune)
 CACHE_MOST = 6_000_000_000 if homes.LINUX else 2_000_000_000  # bytes of parts kept, at most (FLAC: about twice
 # AAC's)
 SEPARATING = 0.85  # of making them: the separating (the rest, keeping each as AAC)
@@ -301,8 +302,12 @@ def _prune(cache: Path, keep: Path) -> None:
     # (not one being made)
     sizes = {f: sum(p.stat().st_size for p in f.iterdir() if p.is_file()) for f in folders}
     total = sum(sizes.values())
+    most = CACHE_MOST
+    if homes.LINUX and folders:  # (more of them on a disk with room: up to
+        # CACHE_ROOMY, half of what's free with them gone)
+        most = max(most, min(CACHE_ROOMY, (shutil.disk_usage(cache).free + total) // 2))
     for folder in sorted(folders, key=lambda f: f.stat().st_mtime):
-        if total <= CACHE_MOST:
+        if total <= most:
             break
         if folder != keep:
             shutil.rmtree(folder, ignore_errors=True)

@@ -100,6 +100,7 @@ def test_the_least_used_songs_parts_go_first_over_the_most_kept(tmp_path, monkey
         (folder / "drums.m4a").write_bytes(b"x" * 100)
         os.utime(folder, (1000 + k, 1000 + k))
     monkeypatch.setattr(stems, "CACHE_MOST", 250)
+    monkeypatch.setattr(stems, "CACHE_ROOMY", 0)
     stems._prune(tmp_path, keep=tmp_path / "old")
     assert sorted(f.name for f in tmp_path.iterdir()) == ["new", "old"]  # (the one just made: kept)
 
