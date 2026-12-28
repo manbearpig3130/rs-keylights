@@ -209,3 +209,13 @@ def no_real_game_loop(monkeypatch):
 
     monkeypatch.setattr(gui_module, "RiffLoop", fake)
     return made
+
+
+from rs_keylights import pedalprograms  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def no_real_pedal_programs(monkeypatch):
+    """No test starts song-tones or dnafx-preset's listener, or looks for those running on this computer."""
+    monkeypatch.setattr(pedalprograms, "processes", lambda: [])
+    monkeypatch.setattr(pedalprograms, "installed", lambda: False)

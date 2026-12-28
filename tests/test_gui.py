@@ -224,7 +224,7 @@ def test_settings_are_kept(server, tmp_path):
         "keys_sound": True, "keys_lights": True, "ring": True, "overlap_ms": 120, "listen": False,
         "listen_device": "Rocksmith USB Guitar Adapter", "listen_channel": 1, "tone_changes": True, "tone_map": TONE_KINDS, "techniques": True, "outputs": {}, "outputs_known": {},
         "beat_lights": False,
-        "keys_tone": 1, "keys_volume": 100, "keys_output": None, "volumes": [100] * 8, "pedal_backup": "",
+        "keys_tone": 1, "keys_volume": 100, "keys_output": None, "volumes": [100] * 8, "pedal_backup": "", "pedal_programs": False,
         "pedal_favourites": [51, 187], "pinch": {"up": 19, "velocity": 127, "note_velocity": 70, "scoop": 0.5,
                                                  "scoop_ms": 80.0, "width": 1.05, "rate": 15.0, "grows_ms": 200.0,
                                                  "vibrato": "always"}, "drum_set": 0, "warmup_speeds": {},

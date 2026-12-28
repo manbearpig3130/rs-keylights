@@ -48,7 +48,8 @@ from .listeners import Broadcast, InputTap, ListeningPage
 from .songaudio import SongAudio, song_samples
 from .listen import BASS_LOWEST, DEVICE as GUITAR_INPUT, LOWEST, Listener, OnsetListener
 from .lyrics import Line, lyric_lines
-from .pedal import SLOTS as PEDAL_SLOTS, Pedal, PedalError
+from .pedal import NEEDS as PEDAL_NEEDS, SLOTS as PEDAL_SLOTS, Pedal, PedalError
+from .pedalprograms import PedalPrograms
 from .pedaltones import PedalTones, PedalTonesError
 from .plays import Recorder, judge, runs_of
 from .riffloop import GameLoop, GameSongs, RiffLoop
@@ -544,6 +545,7 @@ class Gui:
         self._synths: dict[str, Synth] = {}
         self._synths_missing: dict[str, float] = {}  # (devices that weren't there: when they were looked for)
         self.pedal = pedal_factory()  # the guitar's pedal, its presets switched from the Launchkey and the page
+        self.pedal_programs = PedalPrograms()  # what switches it with the song's tones, if this is to run them
         self._names_error: str | None = None  # (why the presets' names couldn't be read from it, last time)
         threading.Thread(target=self._read_pedal_names, name="rs-keylights pedal names", daemon=True).start()
         self.pedal_tones = pedal_tones_factory(self.pedal.name)  # and its preset for each of a song's tones
@@ -682,6 +684,7 @@ class Gui:
                                          "outputs": {}, "outputs_known": {}, "beat_lights": False,
                                          "keys_tone": KEYS_TONE, "keys_volume": NORMAL_VOLUME, "keys_output": None,
                                          "volumes": [NORMAL_VOLUME] * SLOTS, "pedal_backup": "",
+                                         "pedal_programs": False,  # (song-tones and dnafx-preset's listener run here)
                                          "pedal_favourites": list(PEDAL_FAVOURITES), "pinch": asdict(Squeal()),
                                          "drum_set": DRUM_SETS[0][1],  # (the keyboard's drum kit: its program)
                                          "warmup_speeds": {},  # (each warm-up drill's speed, as last left)
@@ -795,6 +798,7 @@ class Gui:
                 self.settings["keys_output"] = _keys_output(self.settings["keys_output"])
             except (GuiError, TypeError, ValueError, AttributeError):
                 self.settings["keys_output"] = None
+            self.settings["pedal_programs"] = self.settings["pedal_programs"] is True
             if self.settings["drum_set"] not in dict(DRUM_SETS).values():
                 self.settings["drum_set"] = DRUM_SETS[0][1]
             self.settings["warmup_speeds"] = _warmup_speeds(self.settings["warmup_speeds"])
@@ -4155,6 +4159,7 @@ class Gui:
             if self._watch is None:
                 self._watch = self._watch_factory(self)
                 self._watch.start()
+        self.pedal_programs.set(bool(self.settings["pedal_programs"]))
         self.listen_now()
 
     # The guitar, heard
@@ -4247,7 +4252,8 @@ class Gui:
         slot, previous = pedal.slot, pedal.previous
         return {"slot": slot, "name": pedal.name(slot), "previous": previous, "previous_name": pedal.name(previous),
                 "error": pedal.error, "favourites": list(self.settings["pedal_favourites"]), "hold": pedal.held,
-                "tone": self._tone_playing(), "names": pedal.names_version, "names_error": self._names_error}
+                "tone": self._tone_playing(), "names": pedal.names_version, "names_error": self._names_error,
+                "programs": self.pedal_programs.info()}
 
     def _read_pedal_names(self) -> None:
         try:
@@ -4547,6 +4553,14 @@ class Gui:
         first), or back to the one before ("back"); after later seconds, if it's not switched again by then. Or
         holds its tone ("hold": true; dnafx-preset's listener doesn't switch it with the song's tones), or lets it
         follow them again (false)."""
+        if "programs" in body:
+            on = bool(body["programs"])
+            if on and not self.pedal_programs.info()["there"]:
+                raise GuiError(PEDAL_NEEDS)
+            self.settings["pedal_programs"] = self._kept["pedal_programs"] = on
+            self._save()
+            self.pedal_programs.set(on)
+            return self.pedal_info()
         if "hold" in body:
             try:
                 self.pedal.hold(bool(body["hold"]))
@@ -5162,6 +5176,7 @@ class Gui:
                 self._lock.release()
         if self._keys_thread is not None:
             self._keys_queue.put(None)
+        self.pedal_programs.set(False)
         self.pedal.close()
         self._recorder.stop()
         with self._taps_lock:
