@@ -1589,6 +1589,16 @@ def test_following_a_part_muted_in_the_games_tone_mixer_doesnt_hold_up_the_rest(
     assert next(r for r in gui._game_mixer_sent if r[0] == "a0")[2] == played
 
 
+def test_a_parts_level_changed_on_the_games_mod_settings_page_while_the_song_plays(server, no_real_game_loop):
+    game, gui = no_real_game_loop[-1], server.gui
+    call(server, "/api/follow", {})
+    game.screen, game.kmix_moved = "LearnASong_Game", {"pdrums": 70.0, "pvocals": "mute"}  # (over the song: no mixer open)
+    gui._game_time = (-math.inf, None)
+    gui.remote_info()
+    assert gui.play_options["stem_volumes"]["drums"] == 70 and gui.play_options["stem_mutes"]["vocals"]
+    assert game.kmix_moved == {}  # (asked for as the state said something was done)
+
+
 def test_following_the_games_music_volume_is_read_and_set_through_its_mod(server):
     gui, game = server.gui, server.gui._riff_loop
     with pytest.raises(Exception, match="Follow Rocksmith first"):

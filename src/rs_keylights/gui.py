@@ -3348,7 +3348,8 @@ class Gui:
         Return on it, a tone stepped: Left/Right; the Launchkey's mixer and the page follow); then their rows sent as
         they change here (the song's arrangements, by their place, its drums, and the Launchkey keys')."""
         with self._game_mixer_lock:
-            if said is not None and said.screen in GAME_MIXER_SCREENS and self._game_mixer_apply():
+            if said is not None and (said.screen in GAME_MIXER_SCREENS or said.did) and self._game_mixer_apply():  # (did: a
+                # stem's level changed on RS Re-ARMed's MOD SETTINGS page, over any screen)
                 return  # (the parts' state here as it was: the next look sends the rows as they are now)
             parts = (followed or {}).get("arrangements") or []
             arrangements = [a for a in parts if a.get("kind") != "drums"][:GAME_MIXER_SLIDERS]
