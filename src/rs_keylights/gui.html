@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>rs-keylights</title>
+<script>if (/Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent)) document.documentElement.classList.add("linux");</script>
 <style>
   :root {
     --bg: #f6f6f4; --panel: #ffffff; --text: #1d1d1f; --muted: #6e6e73; --line: #e2e2e0;
@@ -80,6 +81,16 @@
   #muteBtn.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }  /* muted */
   input, select { font: inherit; color: var(--text); background: var(--input); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
   select { max-width: 100%; }
+  .row > label, .grid2 > *, .outputs > * { min-width: 0; max-width: 100%; }  /* (a long device's name: its list no wider than its card) */
+  /* On Linux WebKitGTK draws a list and a number's arrows as the desktop's light theme has them, whatever's behind:
+     lists drawn here, in the page's colours, the rest told the page is dark */
+  :root.linux { color-scheme: light dark; }
+  .linux select { -webkit-appearance: none; appearance: none; padding-right: 24px; text-overflow: ellipsis;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23909096' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat; background-position: right 8px center; background-size: 10px 6px; }
+  .linux select:hover:not(:disabled) { border-color: var(--muted); }
+  .linux select:focus-visible { outline: 2px solid var(--live); outline-offset: 1px; }
+  .linux select option { color: var(--text); background: var(--panel); }
   main { display: grid; grid-template-columns: minmax(240px, 320px) minmax(0, 1fr) minmax(260px, 330px); gap: 12px; padding: 12px; align-items: start; }
   @media (max-width: 1100px) { main { grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); } #side { grid-column: 1 / -1; } }
   @media (max-width: 720px) {
@@ -3914,37 +3925,58 @@ function cardTools(card) {
       if (button.dataset.move) moveCard(card, Number(button.dataset.move));
       else removeCard(card);
     });
-    const grip = tools.querySelector(".grip");
-    grip.addEventListener("pointerdown", () => { card.draggable = true; });
-    card.addEventListener("dragstart", (e) => {
-      if (!card.draggable) return;
-      draggingCard = card;
-      card.classList.add("dragging");
-      e.dataTransfer.effectAllowed = "move";
-    });
-    card.addEventListener("dragend", () => {
-      card.draggable = false;
-      card.classList.remove("dragging");
-      draggingCard = null;
-      layoutFromPage();
-    });
+    tools.querySelector(".grip").addEventListener("pointerdown", (e) => dragCard(card, e));
     card.prepend(tools);
   }
   tools.querySelector(".name").textContent = cardName(card);
   tools.querySelector("[data-remove]").hidden = card.dataset.kind === "song" || card.id === "appCard";  // (the song's card: always there)
 }
 
-let draggingCard = null;
-for (const column of [$("middle"), $("side")]) {
-  column.addEventListener("dragover", (e) => {
-    if (!draggingCard || draggingCard.parentElement !== column) return;
-    e.preventDefault();
-    const over = e.target.closest(".card");
-    if (!over || over === draggingCard || over.parentElement !== column) return;
-    const box = over.getBoundingClientRect();
-    column.insertBefore(draggingCard, e.clientY < box.top + box.height / 2 ? over : over.nextSibling);
-  });
-  column.addEventListener("drop", (e) => { if (draggingCard) e.preventDefault(); });
+// A card dragged by its handle, up or down its column. (By the pointer's own events, not the browser's drag and drop:
+// WebKitGTK starts one and then says nothing more of it. The window's, as the card, and its handle, move in the page.)
+const DRAG_EDGE = 60;  // px from the window's top or bottom: the page scrolls while the card's held there
+function dragCard(card, e) {
+  if (e.button !== 0 || document.querySelector(".card.dragging")) return;
+  e.preventDefault();
+  const id = e.pointerId, column = card.parentElement;
+  let y = e.clientY, frame = 0;
+  card.classList.add("dragging");
+  const place = () => {
+    const others = [...column.children].filter((c) => c.classList.contains("card") && c !== card && c.offsetParent);
+    const at = card.getBoundingClientRect();
+    // (past the middle of the ones it passes, so a tall card and a short one don't swap back and forth)
+    const above = others.filter((c) => c.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const below = others.slice(above.length);
+    const up = above.find((c) => { const b = c.getBoundingClientRect(); return y < b.top + Math.min(b.height / 2, at.height); });
+    const down = below.filter((c) => { const b = c.getBoundingClientRect(); return y > b.bottom - Math.min(b.height / 2, at.height); }).pop();
+    if (up) column.insertBefore(card, up);
+    else if (down) column.insertBefore(card, down.nextSibling);
+  };
+  const scroll = () => {
+    const by = y < DRAG_EDGE ? y - DRAG_EDGE : y > innerHeight - DRAG_EDGE ? y - innerHeight + DRAG_EDGE : 0;
+    if (by) { scrollBy(0, by / 4); place(); }
+    frame = requestAnimationFrame(scroll);
+  };
+  const move = (m) => {
+    if (m.pointerId !== id) return;
+    if (m.pointerType === "mouse" && !(m.buttons & 1)) { end(m); return; }  // (let go outside the window)
+    y = m.clientY;
+    place();
+  };
+  const end = (m) => {
+    if (m.pointerId !== undefined && m.pointerId !== id) return;
+    cancelAnimationFrame(frame);
+    for (const [name, what] of [["pointermove", move], ["pointerup", end], ["pointercancel", end], ["blur", end]]) {
+      removeEventListener(name, what);
+    }
+    card.classList.remove("dragging");
+    layoutFromPage();
+  };
+  addEventListener("pointermove", move);
+  addEventListener("pointerup", end);
+  addEventListener("pointercancel", end);
+  addEventListener("blur", end);
+  frame = requestAnimationFrame(scroll);
 }
 
 function moveCard(card, step) {
