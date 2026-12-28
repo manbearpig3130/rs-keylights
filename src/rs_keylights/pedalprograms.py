@@ -83,7 +83,8 @@ def running_elsewhere(rows: Iterable[tuple[int, int, str]], ours: set[int]) -> s
 
 def commands() -> dict[str, list[str]]:
     """The two, as they're run here: the listener with the tone map and program map it has in sidekicks.conf, if it's
-    there, so the pedal does as it did."""
+    there (kept for once it's gone), so the pedal does as it did."""
+    pedaltones.keep_listener()
     setup = pedaltones.listener_setup()
     listen = [sys.executable, "-m", "dnafx_preset", "listen", "--midi-source", SOURCE, "--hold-file", str(pedal.HOLD_FILE)]
     if setup.given or setup.tone_map.exists():

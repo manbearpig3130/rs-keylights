@@ -60,6 +60,9 @@ def test_the_listener_keeps_its_line_in_sidekicks_conf(tmp_path):
     assert listen[listen.index("--config") + 1] == "/x/my.toml"
     assert listen[listen.index("--midi-program-map") + 1] == "0=49,3=187"
     assert listen[listen.index("--midi-source") + 1] == "Rocksmith Tones"
+    pedaltones.SIDEKICKS.unlink()  # (sidekicks gone, its settings with it: the pedal does as it did)
+    assert pedalprograms.commands()[LISTENER] == listen
+    assert pedaltones.listener_setup().program_map == {0: 49, 3: 187}  # (the page's picks too)
 
 
 @pytest.fixture

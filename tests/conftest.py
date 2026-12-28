@@ -38,6 +38,7 @@ def no_real_pedal_tones(monkeypatch, tmp_path):
     monkeypatch.setattr(rig, "COMPANION_DATA", tmp_path / "rs-mac-companion")
     monkeypatch.setattr(pedaltones, "SIDEKICKS", tmp_path / "sidekicks.conf")
     monkeypatch.setattr(pedaltones, "DEFAULT_TONE_MAP", tmp_path / "tones.toml")
+    monkeypatch.setattr(pedaltones, "KEPT_LISTENER", tmp_path / "listener.conf")
     monkeypatch.delenv("DNAFX_CONFIG", raising=False)
 
 
