@@ -4,7 +4,7 @@ A mod for [RS Re-ARMed](https://github.com/bbelgg/rs-rearmed), and rs-keylights'
 song is and what's on screen, mixes a split song's parts into the game's own song, puts RS-KEYLIGHTS in the pause menu,
 and drives Riff Repeater, the menus and the volumes for the Launchkey and the page.
 
-It was **riffloop**, in a repository of its own (rearmed-sidekicks), after the first thing it did. Its socket, port,
+Its file is `rs-keylights.so` (Linux) or `rs-keylights.dylib` (the Mac). It was **riffloop**, in a repository of its own (rearmed-sidekicks), after the first thing it did. Its socket, port,
 `RS_RIFFLOOP_…` settings and answers keep that name, so an rs-keylights and a mod of different ages still work together.
 
 ## Install

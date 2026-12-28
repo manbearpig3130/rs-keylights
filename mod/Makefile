@@ -4,7 +4,7 @@
 # make movie      the MIXER's movie, made from the player's own game (movies/build.py: it needs FFDec and Java)
 #
 # The mod's name (its file's, and its log lines') is here alone: another one, and the earlier in WAS, is all it takes
-NAME := rs-keylights-link
+NAME := rs-keylights
 WAS := riffloop
 
 DEFINES = -DMOD_NAME='"$(NAME)"' -DMOD_WAS='"$(WAS)"'
