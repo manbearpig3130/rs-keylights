@@ -2103,6 +2103,22 @@ static int submit_pre(void *c, void *user) {
     return 0;
 }
 
+#ifdef __linux__
+// The parts' pages brought in ahead of the audio thread, on a thread of their own (half a GB for a long song): with
+// the game's sound at 32 frames a period, a page read from the disk as it's mixed would be heard. (The map gone by
+// then: madvise says so, nothing more.)
+#ifndef MADV_POPULATE_READ
+#define MADV_POPULATE_READ 22
+#endif
+static void *parts_ahead(void *arg) {
+    parts_map m = *(parts_map *)arg;
+    free(arg);
+    if (madvise(m.base, m.size, MADV_POPULATE_READ))
+        madvise(m.base, m.size, MADV_WILLNEED);
+    return NULL;
+}
+#endif
+
 // (The listener's thread.) "kparts PATH": the parts' file mapped (checked: its header, and its size for it), the one
 // before let go; "kparts off": none. 0, or -1
 static int kparts_command(const char *text) {
@@ -2136,6 +2152,17 @@ static int kparts_command(const char *text) {
             return -1;
         }
         *m = (parts_map){base, (size_t)st.st_size, f[1], f[2], f[3], f[4], f[5]};
+#ifdef __linux__
+        parts_map *ahead = malloc(sizeof *ahead);
+        pthread_t thread;
+        if (ahead) {
+            *ahead = *m;
+            if (pthread_create(&thread, NULL, parts_ahead, ahead))
+                free(ahead);
+            else
+                pthread_detach(thread);
+        }
+#endif
         atomic_store(&g_parts_target[0], 1.0f);  // (till the weights come: the song as it is)
         for (int i = 1; i <= PARTS_MOST; i++)
             atomic_store(&g_parts_target[i], 0.0f);
