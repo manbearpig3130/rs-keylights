@@ -24,6 +24,9 @@ from .tonemessages import Settings, SongRig, SongTones, read_rig, song_tones
 
 SIDEKICKS = homes.rearmed_home() / "mods" / "sidekicks.conf"
 DEFAULT_TONE_MAP = Path.home() / ".config" / "dnafx-preset" / "tones.toml"
+# The listener's line there, kept once rs-keylights runs the listener itself (pedalprograms): sidekicks gone, its
+# program map and tone map stay
+KEPT_LISTENER = Path.home() / ".config" / "dnafx-preset" / "listener.conf"
 EFFECTS = ("chorus", "flanger", "phaser", "tremolo", "vibe", "modulation", "delay")  # (dnafx-preset's, in its order)
 SECTIONS = ("categories", "effects", "styles", "artists", "songs")
 CACHED = 8  # songs' gear kept
@@ -42,15 +45,18 @@ class ListenerSetup:
     program_map: dict[int, int] = field(default_factory=dict)
     source: str | None = None
     found: bool = False  # a listener's line there
+    line: str = ""
 
 
 def listener_setup(conf: Path | None = None) -> ListenerSetup:
     """dnafx-preset's listener as sidekicks.conf starts it (its first line that isn't a comment); the default tone
-    map's file (or $DNAFX_CONFIG) without one."""
-    try:
-        lines = (conf or SIDEKICKS).read_text().splitlines()
-    except OSError:
-        lines = []
+    map's file (or $DNAFX_CONFIG) without one. Not there, the line kept of it."""
+    lines: list[str] = []
+    for path in (conf or SIDEKICKS, KEPT_LISTENER):
+        try:
+            lines += path.read_text().splitlines()
+        except OSError:
+            continue
     fallback = Path(os.environ.get("DNAFX_CONFIG") or DEFAULT_TONE_MAP).expanduser()
     for line in lines:
         line = line.strip()
@@ -72,8 +78,19 @@ def listener_setup(conf: Path | None = None) -> ListenerSetup:
                 programs[int(program)] = int(slot)
         config = options.get("--config")
         return ListenerSetup(Path(config).expanduser() if config else fallback, bool(config), programs,
-                             options.get("--midi-source"), True)
+                             options.get("--midi-source"), True, line)
     return ListenerSetup(fallback)
+
+
+def keep_listener() -> None:
+    """The listener's line kept, for once sidekicks.conf is gone."""
+    setup = listener_setup()
+    try:
+        if setup.found and (not KEPT_LISTENER.exists() or KEPT_LISTENER.read_text().strip() != setup.line):
+            KEPT_LISTENER.parent.mkdir(parents=True, exist_ok=True)
+            KEPT_LISTENER.write_text(setup.line + "\n")
+    except OSError:
+        pass  # (as it is without: the line in sidekicks.conf counts)
 
 
 def _stamp(path: Path) -> int | None:
