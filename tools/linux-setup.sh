@@ -1,6 +1,6 @@
 #!/bin/sh
 # linux-setup.sh [--drums] [--desktop] [--device auto|cuda|cpu] [REARMED_MODS] [-- GUI ARGS...]: rs-keylights on
-# Linux (x86-64), with RS Re-ARMed's Linux edition and its riffloop mod (rearmed-sidekicks) in the game:
+# Linux (x86-64), with RS Re-ARMed's Linux edition and its rs-keylights mod (make -C mod install) in the game:
 #
 #   .venv            rs-keylights' own Python (uv sync: Python 3.12, with the drums and listen extras)
 #   the decoder      a song's audio decoded as the game decodes it, for its parts (stems) and the song's own audio:

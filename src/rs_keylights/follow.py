@@ -22,7 +22,7 @@ from .tones import Tone
 # Follows the song Rocksmith plays through RS Companion's stream overlay API (RockSniffer's API,
 # 127.0.0.1:9938, Settings > Stream overlays): the song timer, the song and the selected
 # arrangement. RS Companion updates the timer about 4 times a second; SongClock fills in between.
-# With RS Re-ARMed's riffloop mod in the game, it all comes from the game itself instead: where the song is (its
+# With the rs-keylights mod in the game, it all comes from the game itself instead: where the song is (its
 # playback's own time, asked 50 times a second and answered in well under a millisecond: GameClock) and which
 # arrangement plays (its playback's own copy of it, named as its .sng is), so RS Companion isn't needed: it's read
 # only while the game doesn't say (no game yet, or a mod without it), on a thread of its own (OverlayReader), so its

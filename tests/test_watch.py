@@ -35,7 +35,7 @@ class FakeGui:
         self.keys, self.keys_played, self.keys_released = {"sound": True, "lights": True, "tone": 1, "volume": 100}, [], 0
         self.library = [{"id": f"s{i}", "song": f"Song {i}", "artist": "Band"} for i in range(300)]
         self.listen, self.pedal_calls = False, []
-        self.game = {"answered": True, "hook": True, "riff": True}  # (following: the game's riffloop mod)
+        self.game = {"answered": True, "hook": True, "riff": True}  # (following: the game's rs-keylights mod)
         self.riff, self.riff_calls = {"speed": 100, "accelerator": False, "passes": 1}, []
         self.music = None  # (following: the game's Music volume; None: its mod hasn't it)
         self.game_stems, self.game_stem_calls = None, []  # (the game's song's parts: rearmed-mods' Song Stems)
@@ -97,7 +97,7 @@ class FakeGui:
 
     def set_game_music(self, body):  # (following: the game's Music volume, from where it is; muted, its level kept)
         if self.music is None:
-            raise ValueError("Music volume: update the riffloop mod")
+            raise ValueError("Music volume: update the rs-keylights mod")
         if "mute" in body:
             self.music_muted = bool(body["mute"])
         else:
@@ -196,7 +196,7 @@ class FakeGui:
     def remote_play(self):
         self.plays.append(True)
         self.info["paused"] = not self.info["paused"]
-        if self.info["mode"] == "follow":  # (the game's song, as its riffloop mod sees the game's screen)
+        if self.info["mode"] == "follow":  # (the game's song, as its rs-keylights mod sees the game's screen)
             self.info["state"] = "paused" if self.info["paused"] else "playing"
         return "paused" if self.info["paused"] else "playing"
 
@@ -1128,7 +1128,7 @@ def test_following_the_loop_is_riff_repeaters_and_the_sections_the_games():
     launchkey.queued = [Pad(0, 3)]  # the section it's in
     clock.now = 1.0
     watch.step()
-    assert note(watch) == (None, ("Loop: Verse 1", "Game: no riffloop mod"))
+    assert note(watch) == (None, ("Loop: Verse 1", "Game: no mod"))
     gui.game = {"answered": True, "hook": False, "riff": False}  # (an RS Re-ARMed without mods)
     launchkey.queued = [Pad(0, 2)]  # off
     clock.now = 1.5

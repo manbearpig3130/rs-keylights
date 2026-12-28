@@ -16,7 +16,7 @@ from .sng import SngError, decrypt, tone_changes
 # RS Companion's song tone messages (its docs/song-tone-messages.md), made from the game itself: when an arrangement
 # loads, one SysEx (F0 7D, then JSON, F7) lists its tones, each with its category and effects, in the order it first
 # plays them; then as it plays, Program Change first + i plays tone i (a little early, as RS Companion has it). Sent on
-# a MIDI source of our own, with the arrangement and the time from the game's riffloop mod: what a listener (e.g.
+# a MIDI source of our own, with the arrangement and the time from the game's rs-keylights mod: what a listener (e.g.
 # dnafx-preset, switching a DNAfx GiT's presets) needs, with no RS Companion. Its settings (rscompanion.json: the
 # channel, the first program, the lead time) and mapping (presets.json) are used, as it would.
 
@@ -220,7 +220,7 @@ def song_tones(rig: SongRig, arrangement: str, presets: Presets, first_program: 
 
 
 class ToneSender:
-    """Follows the game (its riffloop mod: the arrangement playing and its time) and sends its song tone messages:
+    """Follows the game (its rs-keylights mod: the arrangement playing and its time) and sends its song tone messages:
     each arrangement's when it loads, then the Program Change of each tone as it comes."""
 
     def __init__(self, game: GameClock, index: SongIndexProtocol, out: MidiOut, folder: Path = COMPANION_DATA,
@@ -248,7 +248,7 @@ class ToneSender:
         said = self.game.time()
         if said is None:
             if self._answering is not False:
-                self.status("Rocksmith isn't answering (it isn't running, or hasn't the riffloop mod)")
+                self.status("Rocksmith isn't answering (it isn't running, or hasn't the rs-keylights mod)")
             self._answering = False
             return NO_GAME
         if not self._answering:
@@ -257,7 +257,7 @@ class ToneSender:
         timer, _screen, arrangement = said
         if arrangement == "":
             if not self._said_old_mod:
-                self.status("The riffloop mod doesn't say which arrangement plays: make install rearmed-sidekicks again")
+                self.status("The rs-keylights mod doesn't say which arrangement plays: install the new one (make -C mod install)")
                 self._said_old_mod = True
             return NO_GAME
         now = self.clock()

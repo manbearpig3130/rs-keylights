@@ -63,9 +63,9 @@ from .tones import DRUM_SET_BANK, DRUM_SETS, TONES, tone
 # - Its Scale button: while its own Scale mode (which takes the song's key) is on, the song's scale is on the
 #   pads as a piano octave (the tonic red), and climbs the keys as it goes on and as each song starts. Only
 #   the button turns it off (the Launchkey's light and screen don't follow a message), so the pads stay too.
-# - Play: plays and pauses (the screen shows which); following, Rocksmith's song (its riffloop mod: lit while it
+# - Play: plays and pauses (the screen shows which); following, Rocksmith's song (its rs-keylights mod: lit while it
 #   plays, paused or playing on the screen, however it was paused).
-# - Following, Rocksmith's menus (its riffloop mod typing its keys; lit): Track back and on are its up and down
+# - Following, Rocksmith's menus (its rs-keylights mod typing its keys; lit): Track back and on are its up and down
 #   arrows, the button right of the pads (top) its Escape (back), and Record its Enter. (Real pitch: on the page.)
 # - The pitch strip goes through the library, a song at a time when slid slowly; flicked, it keeps going until
 #   touched again; knob 8 goes a letter at a time (the artists'). The song it's on takes the screen while it's
@@ -112,7 +112,7 @@ SECTION_KNOB, SPEED_KNOB, SPEED_STEP = 3, 4, 0.01  # knob 4 a section at a time 
 # or on, a phrase back or on (its PageDown and PageUp); at most GAME_STEPS a turn, and none while GAME_BEHIND keys
 # are still to be typed (turned fast, the game doesn't fall behind)
 GAME_SMALL_STEPS, GAME_PHRASES, GAME_STEPS, GAME_BEHIND = ("left", "right"), ("pagedown", "pageup"), 8, 4
-GAME_MIXER_SCREEN = "RSKeylights_Mixer"  # the riffloop mod's MIXER in the game: the mixer up here too
+GAME_MIXER_SCREEN = "RSKeylights_Mixer"  # the rs-keylights mod's MIXER in the game: the mixer up here too
 GAME_TONES_SCREEN = "RSKeylights_Tones"  # its TONES: a tone stepped there shown here as a knob's turn shows it
 GAME_STEMS_SCREEN = "RSKeylights_Stems"  # its STEM MIXER: the MIXER, opened on its other page (the mixer's stems page)
 GAME_MIXER_SCREENS = (GAME_MIXER_SCREEN, GAME_STEMS_SCREEN, GAME_TONES_SCREEN)  # (and TONES):
@@ -733,7 +733,7 @@ class Watch:
         self._draw()
 
     def _game_mixer(self, info: dict[str, Any], now: float) -> None:
-        """Following, RS-Keylights' MIXER open in the game (the riffloop mod's, from its pause menu): the mixer
+        """Following, RS-Keylights' MIXER open in the game (the rs-keylights mod's, from its pause menu): the mixer
         up here too, until it closes there, on its page (the arrangements' volumes; the STEM MIXER's, the song's
         parts'), and turned to each page it's turned to there."""
         screen, turned = info.get("game_screen"), info.get("game_mixer_page")
@@ -1663,7 +1663,7 @@ class Watch:
         said: dict[str, Any] = {}
         if self._try(lambda: said.update(self.gui.set_game_riff({"accelerator": on}))):
             self._say(now, lines=(f"Accelerator: {'on' if on else 'off'}",
-                                  "In Riff Repeater" if said.get("answered") else "Game: no riffloop mod"))
+                                  "In Riff Repeater" if said.get("answered") else "Game: no mod"))
 
     def _turn_loop_bars(self, steps: int, now: float) -> None:
         """Knob 8 while the loop shows: its end last turned (knob 1 or 2) a bar at a time, to the bar lines."""
@@ -2562,7 +2562,7 @@ def _riff_trouble(game: dict[str, Any] | None) -> str | None:
     if game is None:
         return None
     if not game.get("answered"):
-        return "Game: no riffloop mod"
+        return "Game: no mod"
     if not game.get("hook"):
         return "Game: needs RS Re-ARMed 1.2+"
     return None

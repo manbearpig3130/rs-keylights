@@ -82,7 +82,7 @@ from rs_keylights.riffloop import GameLoop, GameSongs  # noqa: E402
 
 
 class FakeRiffLoop:
-    """The game's riffloop mod, as tests have it: what was sent to it, answered as it would (the game on a screen:
+    """The game's rs-keylights mod, as tests have it: what was sent to it, answered as it would (the game on a screen:
     paused and resumed as the game would be)."""
 
     def __init__(self, *args, **kwargs):
@@ -215,7 +215,7 @@ class FakeRiffLoop:
 
 @pytest.fixture(autouse=True)
 def no_real_game_loop(monkeypatch):
-    """No test sends to the game (its riffloop mod, if it's running): each gui's goes to a FakeRiffLoop, kept."""
+    """No test sends to the game (its rs-keylights mod, if it's running): each gui's goes to a FakeRiffLoop, kept."""
     made = []
 
     def fake(*args, **kwargs):

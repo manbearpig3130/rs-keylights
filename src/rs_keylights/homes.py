@@ -1,4 +1,4 @@
-"""Where RS Re-ARMed keeps its files, on the Mac and on Linux, and where its riffloop mod listens.
+"""Where RS Re-ARMed keeps its files, on the Mac and on Linux, and where its rs-keylights mod listens.
 
 On the Mac, RS Re-ARMed's home is ~/Library/Application Support/RS Re-ARMed, and riffloop listens on UDP
 127.0.0.1:RS_RIFFLOOP_PORT (9939). Its Linux edition keeps the same folders in ~/.local/share/rs-rearmed

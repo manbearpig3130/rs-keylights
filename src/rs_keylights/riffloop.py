@@ -10,7 +10,7 @@ from typing import Any, Sequence
 from . import homes
 
 # Rocksmith's Riff Repeater looping a range of our own (the A-B loop, following the game), through RS Re-ARMed's
-# riffloop mod (rearmed-sidekicks), which makes it phrases of their own in the song for Riff Repeater to pick (and
+# rs-keylights mod (mod/; it was riffloop), which makes it phrases of their own in the song for Riff Repeater to pick (and
 # pauses the game's song, or has it go on, types its keys, and reads and moves its song list's highlight): a command a
 # datagram on 127.0.0.1, answered with its state. On Linux, a datagram on a unix socket (homes.riffloop_socket): RS
 # Re-ARMed's Linux edition refuses the game any other.
@@ -135,7 +135,7 @@ def parse(answer: str) -> GameLoop | None:
 
 
 class RiffLoop:
-    """The game's riffloop mod: loop(a, b) has Riff Repeater loop that range, off() its own phrases again; each
+    """The game's rs-keylights mod: loop(a, b) has Riff Repeater loop that range, off() its own phrases again; each
     returns what the mod said (None: no answer)."""
 
     def __init__(self, port: int = PORT, wait: float = WAIT, path: Path | None = None) -> None:
