@@ -126,7 +126,7 @@
 #endif
 
 #ifndef MOD_NAME  // (the Makefile's: its file's name, and the one before)
-#define MOD_NAME "rs-keylights-link"
+#define MOD_NAME "rs-keylights"
 #define MOD_WAS "riffloop"
 #endif
 #define LOG_PREFIX "[" MOD_NAME "] "
