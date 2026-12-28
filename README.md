@@ -816,7 +816,7 @@ runs dnafx-preset in its own process, so a slow pedal can't freeze the page.
 ### Rocksmith's tone or the pedal's
 
 Following, the guitar can be heard with Rocksmith's own tone instead of the pedal's: the stop after the last favourite
-on the Launchkey's pad 6 (or hold the pad), or **Rocksmith's tone** in the **Guitar** card. It needs the riffloop mod.
+on the Launchkey's pad 6 (or hold the pad), or **Rocksmith's tone** in the **Guitar** card. It needs the rs-keylights mod.
 
 | | Rocksmith's tone | The pedal's tone |
 |---|---|---|

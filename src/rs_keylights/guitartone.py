@@ -64,16 +64,16 @@ class GuitarTone:
                 time.sleep(AGAIN)
                 said = self._riff_loop.status()
             if said is None:
-                raise GuitarToneError("Rocksmith didn't answer: needs its riffloop mod")
+                raise GuitarToneError("Rocksmith didn't answer: needs its rs-keylights mod")
             if said.guitar is None:
-                raise GuitarToneError("Guitar volume: update the riffloop mod")
+                raise GuitarToneError("Guitar volume: update the rs-keylights mod")
             self._seen(said.guitar)
             guitar, bass = (level or FULL for level in self.levels)
             slot, held = self._pedal.slot, self._pedal.held
             self._pedal.hold(True)
             if self._riff_loop.guitar(guitar, bass) is None:
                 self._pedal.hold(held)
-                raise GuitarToneError("Rocksmith didn't answer: needs its riffloop mod")
+                raise GuitarToneError("Rocksmith didn't answer: needs its rs-keylights mod")
             self.on, self.owed, self.held = True, False, held
             self.slot = slot if slot != SILENT else None
             self._keep()

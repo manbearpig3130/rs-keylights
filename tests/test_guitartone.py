@@ -48,7 +48,7 @@ def test_the_game_gone_changes_nothing_and_going_back_waits_for_it(rig):
     with pytest.raises(GuitarToneError, match="didn't answer"):
         tone.game()
     game.gone, game.guitar_levels = False, None
-    with pytest.raises(GuitarToneError, match="update the riffloop mod"):
+    with pytest.raises(GuitarToneError, match="update the rs-keylights mod"):
         tone.game()
     assert not tone.on and switched == [] and not pedal.held
     game.guitar_levels = (80.0, 80.0)
