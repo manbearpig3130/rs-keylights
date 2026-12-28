@@ -39,6 +39,7 @@ class GameLoop:
     parts: tuple[int, int] | None = None  # the song's parts mapped (kparts): their file ID (0: none) and the blocks of
     # the game's song mixed with them so far; None: an older mod
     guitar: tuple[float, float] | None = None  # the game's Guitar and Bass volumes, as music
+    did: bool = False  # something done in the game waits for kmixed (its mixers, or a part's level on MOD SETTINGS)
 
     @property
     def playing(self) -> bool:
@@ -131,7 +132,8 @@ def parse(answer: str) -> GameLoop | None:
     parts = (int(file_id), int(mixed)) if file_id.isdigit() and mixed.isdigit() else None
     return GameLoop(fields.get("hook") == "1", fields.get("riff") == "1", (ends[0], ends[1]) if len(ends) == 2 else None,
                     at, screen if screen and screen != "-" else None, int(keys) if keys.isdigit() else 0,
-                    speed if speed > 0 else None, {"1": True, "0": False}.get(fields.get("accel", "")), music, parts, volumes)
+                    speed if speed > 0 else None, {"1": True, "0": False}.get(fields.get("accel", "")), music, parts, volumes,
+                    did=fields.get("did") == "1")
 
 
 class RiffLoop:

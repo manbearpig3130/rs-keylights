@@ -126,7 +126,7 @@ class FakeRiffLoop:
         if self.gone:
             return None
         return GameLoop(True, False, self.range, None, self.screen, 0, self.riff_speed, self.riff_accelerator, self.music_level,
-                        (self.parts_id, 0), self.guitar_levels)
+                        (self.parts_id, 0), self.guitar_levels, did=bool(self.kmix_moved))
 
     def kparts(self, path):
         from rs_keylights import gameparts

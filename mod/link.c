@@ -40,7 +40,8 @@
 //   ktones ROWS  its TONES' rows: ID,LABEL,VALUE each (VALUE: the tone it plays, as shown), separated by ";"
 //   kpage P    the MIXER on its page P (parts: the tone mixer; stems: the stem mixer), as the Launchkey's mixer
 //              went to it: shown if it's open (opened, it's on its screen's page: MIXER's or STEM MIXER's)
-//   kmixed     what was done in the MIXER or TONES since it was last asked: "kmixed ID=PERCENT ... ID=mute ...
+//   kmixed     what was done in the MIXER or TONES, or to a part's level on MOD SETTINGS (the state then has did=1,
+//              whatever the screen), since it was last asked: "kmixed ID=PERCENT ... ID=mute ...
 //              ID=lights page=stems", a fader moved, or a pad pressed (for rs-keylights to turn over), the
 //              mixer's page changed, or Left or Right on a TONES row ("ID=tone:-1", "ID=tone:1": its tone a step back or on)
 //   riff       Riff Repeater's settings opened over the song, as the game's own Riff Repeater key opens them (on a
@@ -1851,6 +1852,130 @@ static void tone_mixer(const char *screen) {
     }
 }
 
+// The song's parts on RS Re-ARMed's MOD SETTINGS page (its rc_settings.h, 1.25.0 and later; Control+O, in a song too):
+// a level each, to mix while the song plays. A change goes where the MIXER's go (kmixed: rs-keylights does it, and the
+// Launchkey, the page and the MIXER follow), and its rows (kmix) come back to the page. Looked up as the mod starts: a
+// game without them has the mod as before. A setting there is one of a few texts and can't be hidden, greyed or taken
+// back, so a part not in the song says "-", and a mod the loader may unload (its functions gone) adds none.
+typedef struct {
+    uint32_t size;
+    const char *page, *id, *label, *help;
+    const char *const *choices;
+    int32_t value;
+    void (*changed)(int value, void *user);
+    void *user;
+} rc_setting;
+#define TENS 11  // 0, 10 ... 100: a page's setting has 16 choices at most
+enum { MUTED = TENS, NOT_THERE };
+static const char *const PAGE_LEVELS[] = {"0", "10", "20", "30", "40", "50", "60", "70", "80", "90", "100", "MUTED", "-", NULL};
+enum { HERE, NONE_HERE, NOT_FOLLOWING };
+static const char *const STEMS_ARE[] = {"IN THIS SONG", "NONE FOR THIS SONG", "RS-KEYLIGHTS ISN'T FOLLOWING", NULL};
+static const struct { const char *part, *label; } ON_PAGE[] = {  // (part: its row's ID in kmix, after its first letter)
+    {"drums", "DRUMS"}, {"bass", "BASS"}, {"guitar", "GUITAR"}, {"lead", "LEAD GUITAR"}, {"rhythm", "RHYTHM GUITAR"},
+    {"vocals", "VOCALS"}, {"piano", "KEYS"}, {"other", "OTHER"}};
+#define PAGE_ROWS (int)(sizeof ON_PAGE / sizeof *ON_PAGE)
+#define PAGE_HELD 1000   // ms a level changed there is shown as changed, rs-keylights' rows still behind it
+#define PAGE_GONE 3000   // ms without a word from rs-keylights: it isn't following
+#define PAGE_LOOK 6      // frames between looks at the rows (each change is a write of the page's settings.txt)
+static int (*g_setting_add)(const rc_setting *), (*g_setting_set)(int, int);
+static struct { int handle, shown; char id[16]; uint64_t held; } g_page_row[PAGE_ROWS];  // (the game's thread)
+static int g_stems_row = -1, g_stems_shown = -1;
+static _Atomic uint64_t g_heard;  // when rs-keylights last asked anything (ms)
+
+static uint64_t now_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
+}
+
+static void show_level(int i, int choice) {
+    if (g_page_row[i].shown != choice && g_setting_set(g_page_row[i].handle, choice) == 0)
+        g_page_row[i].shown = choice;
+}
+
+// (The game's thread.) A level changed on the page: a step from the one shown. Its choices go round, but a level
+// doesn't: down from 0 (to "-") stays at 0, up from 100 (to "MUTED") at 100. On a muted part, it's back
+static void level_changed(int choice, void *user) {
+    int i = (int)(intptr_t)user, was = g_page_row[i].shown, n = NOT_THERE + 1, to = choice;
+    g_page_row[i].shown = choice;  // (as the page has it now)
+    if (was == NOT_THERE || !g_page_row[i].id[0]) {
+        show_level(i, was);
+        return;
+    }
+    char done[32];
+    if (was == MUTED) {
+        snprintf(done, sizeof done, " %s=mute", g_page_row[i].id);
+        show_level(i, MUTED);  // (its level comes with its row)
+    } else {
+        int by = (choice - was + n) % n;
+        to = by == 1 ? was + 1 : by == n - 1 ? was - 1 : choice;
+        to = to < 0 ? 0 : to >= TENS ? TENS - 1 : to;
+        show_level(i, to);
+        g_page_row[i].held = now_ms() + PAGE_HELD;
+        snprintf(done, sizeof done, " %s=%d", g_page_row[i].id, to * 10);
+    }
+    pthread_mutex_lock(&g_lock);
+    size_t at = strlen(g_kmixed);
+    if (at + strlen(done) < sizeof g_kmixed)
+        memcpy(g_kmixed + at, done, strlen(done) + 1);
+    pthread_mutex_unlock(&g_lock);
+}
+
+static void stems_changed(int choice, void *user) {  // (it only says: put back)
+    (void)user;
+    if (choice != g_stems_shown)
+        g_setting_set(g_stems_row, g_stems_shown);
+}
+
+static void add_settings(void) {
+    *(void **)&g_setting_set = dlsym(RTLD_DEFAULT, "rc_setting_set");
+    *(void **)&g_setting_add = dlsym(RTLD_DEFAULT, "rc_setting_add");
+    if (!g_setting_add || !g_setting_set)
+        return;
+    rc_setting stems = {.size = sizeof stems, .page = "RS-KEYLIGHTS", .id = "stems", .label = "STEMS", .choices = STEMS_ARE,
+                        .help = "Whether rs-keylights has this song's parts to mix below. Split a song on its page.",
+                        .value = NOT_FOLLOWING, .changed = stems_changed};
+    if ((g_stems_row = g_setting_add(&stems)) < 0)
+        return;
+    for (int i = 0; i < PAGE_ROWS; i++) {
+        char id[24];
+        snprintf(id, sizeof id, "stem_%s", ON_PAGE[i].part);
+        rc_setting level = {.size = sizeof level, .page = "RS-KEYLIGHTS", .id = id, .label = ON_PAGE[i].label,
+                            .help = "How loud it is in the song, at once. The same as the stem mixer's.", .choices = PAGE_LEVELS,
+                            .value = NOT_THERE, .changed = level_changed, .user = (void *)(intptr_t)i};
+        g_page_row[i].handle = g_setting_add(&level);
+        g_page_row[i].shown = -1;  // (what its file kept is another song's: set at the first look)
+    }
+}
+
+// (The game's thread, each frame.) The page's rows as rs-keylights' are
+static void settings_step(void) {
+    if (g_stems_row < 0 || g_frames % PAGE_LOOK)
+        return;
+    kmix_row rows[KMIX_MOST];
+    pthread_mutex_lock(&g_lock);
+    int n = g_kmix_n;
+    memcpy(rows, g_kmix, sizeof rows[0] * (size_t)n);
+    pthread_mutex_unlock(&g_lock);
+    uint64_t now = now_ms(), heard = atomic_load(&g_heard);
+    int following = heard && now - heard < PAGE_GONE, any = 0;
+    for (int i = 0; i < PAGE_ROWS; i++) {
+        const kmix_row *row = NULL;
+        for (int k = 0; following && k < n && !row; k++)  // ("p...": rs-keylights' parts; "g...": Song Stems')
+            if ((rows[k].id[0] == 'p' || rows[k].id[0] == 'g') && !strcmp(rows[k].id + 1, ON_PAGE[i].part) &&
+                !ends_with(rows[k].kind, ":off"))
+                row = &rows[k];
+        any |= row != NULL;
+        if (row && now < g_page_row[i].held && !strcmp(row->id, g_page_row[i].id))
+            continue;
+        snprintf(g_page_row[i].id, sizeof g_page_row[i].id, "%s", row ? row->id : "");
+        show_level(i, !row ? NOT_THERE : row->muted ? MUTED : (int)(row->value / 10.0f + 0.5f));
+    }
+    int are = !following ? NOT_FOLLOWING : any ? HERE : NONE_HERE;
+    if (are != g_stems_shown && g_setting_set(g_stems_row, are) == 0)
+        g_stems_shown = are;
+}
+
 // Once a frame, on the game's thread: the game's screen seen (paused or resumed, if asked, on the screen for it); the
 // song's table with the range as phrases of their own (made again as it moves, or another song plays), or as it was
 // Our menus' movies (Scaleform, made from the game's own with our scripts): opened from MOVIE_DIR in the game folder
@@ -1940,6 +2065,8 @@ static int frame_pre(void *c, void *user) {
         tone_mixer(screen);
         tones_screen(screen);
     }
+    if (ready)
+        settings_step();
     if (to_pause)
         pause_song();
     for (int i = 0; i < LEVELS; i++) {
@@ -2245,10 +2372,10 @@ static void state(char *out, size_t size) {
     g_levels_asked = 1;  // (read again on the game's thread, for the answer after)
     parts_map *parts = atomic_load(&g_parts);
     snprintf(out, size, "riffloop hook=%d riff=%d loop=%s %s phrases=%s speed=%g accel=%d passes=%d screen=%s keys=%d "
-             "music=%s guitar=%s,%s parts=%u:%u", g_hooked, riff, loop, seen, made, g_to_set || g_speed_now < 0.0f ? g_speed : g_speed_now,
+             "music=%s guitar=%s,%s parts=%u:%u%s", g_hooked, riff, loop, seen, made, g_to_set || g_speed_now < 0.0f ? g_speed : g_speed_now,
              g_to_set || g_accelerator_now < 0 ? g_accelerator : g_accelerator_now, g_passes,
              g_screen[0] ? g_screen : "-", g_keys_waiting, said[MUSIC], said[GUITAR], said[BASS], parts ? parts->id : 0,
-             atomic_load(&g_parts_mixed));
+             atomic_load(&g_parts_mixed), g_kmixed[0] ? " did=1" : "");
     pthread_mutex_unlock(&g_lock);
 }
 
@@ -2560,6 +2687,7 @@ static void *listen_for_commands(void *arg) {
         if (n < 0)
             continue;
         text[n] = 0;
+        atomic_store(&g_heard, now_ms());
         if (!strcmp(text, "time"))
             time_command(reply, sizeof reply);
         else if (!strcmp(text, "probe"))
@@ -2690,6 +2818,8 @@ static int start(void) {
         fprintf(stderr, LOG_PREFIX "no input_sink hook point: the song list's wheel as the game has it\n");
     if (g_hooked && hook("frontend_open_file", FRONTEND_OPEN_FILE, open_pre, NULL) != 0)
         fprintf(stderr, LOG_PREFIX "no frontend_open_file hook point: the game's movies only\n");
+    if (g_hooked && !g_loader)
+        add_settings();
     typedef int64_t (*off_fn)(const char *name);
     off_fn off = (off_fn)dlsym(RTLD_DEFAULT, "rc_off");  // (the runtime's names for the source's fields, if it has them)
     if (off) {

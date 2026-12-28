@@ -185,6 +185,49 @@ static void frame(void) {
     g_hooks[hook("game_frame")].pre(&c, NULL);
 }
 
+#ifndef BY_ADDRESS
+// RS Re-ARMed's MOD SETTINGS (rc_settings.h, 1.25.0): kept, and changed as its arrow keys do. Not in the older build
+typedef struct {
+    uint32_t size;
+    const char *page, *id, *label, *help;
+    const char *const *choices;
+    int32_t value;
+    void (*changed)(int value, void *user);
+    void *user;
+} setting;
+static struct { setting s; char id[32]; int n; } g_setting[32];
+static int g_setting_n;
+int rc_setting_add(const setting *s) {
+    g_setting[g_setting_n].s = *s;
+    snprintf(g_setting[g_setting_n].id, sizeof g_setting[0].id, "%s", s->id);
+    while (s->choices[g_setting[g_setting_n].n])
+        g_setting[g_setting_n].n++;
+    return g_setting[g_setting_n].n < 2 || g_setting[g_setting_n].n > 16 ? -1 : g_setting_n++;
+}
+int rc_setting_set(int h, int value) {
+    return h < 0 || h >= g_setting_n || value < 0 || value >= g_setting[h].n ? -1 : (g_setting[h].s.value = value, 0);
+}
+static int called(const char *id) {
+    int h = 0;
+    while (h < g_setting_n - 1 && strcmp(g_setting[h].id, id))
+        h++;
+    return h;
+}
+static int is(const char *id, const char *text) {
+    int h = called(id);
+    return !strcmp(g_setting[h].s.choices[g_setting[h].s.value], text);
+}
+static void press(const char *id, int by) {
+    int h = called(id);
+    g_setting[h].s.value = (g_setting[h].s.value + by + g_setting[h].n) % g_setting[h].n;
+    g_setting[h].s.changed(g_setting[h].s.value, g_setting[h].s.user);
+}
+static void frames(int n) {
+    while (n--)
+        frame();
+}
+#endif
+
 // A Wwise source's decoded block handed on (ak_src_submit): the source, the samples (in place), frames, rate, mask
 static void submit(unsigned char *src, int16_t *pcm, uint32_t frames, uint32_t rate, uint32_t mask) {
     regs c = {0};
@@ -518,6 +561,39 @@ int main(int argc, char **argv) {
     check(!strncmp(reply, "riffloop hook=", 14), "ktones: taken");
     send_command("ktones a0,LEAD", reply, sizeof reply);
     check(strstr(reply, "riffloop error") != NULL, "ktones without a value: an error");
+
+#ifndef BY_ADDRESS
+    // The parts on MOD SETTINGS: a row each, in step with kmix; a change there waits for kmixed
+    check(g_setting_n == 9, "MOD SETTINGS: whether there are stems, and eight parts' levels");
+    send_command("kmix pdrums,84,0,DRUMS,-1,stem:drums,8;plead,20,1,LEAD,-1,stem:lead,10;gbass,0,0,BASS,-1,stem:bass:off,9",
+                 reply, sizeof reply);
+    frames(6);
+    check(is("stems", "IN THIS SONG") && is("stem_drums", "80") && is("stem_lead", "MUTED"), "its rows as rs-keylights' are");
+    check(is("stem_bass", "-") && is("stem_vocals", "-"), "a part not in the song, or off: \"-\"");
+    press("stem_drums", 1);
+    send_command("status", reply, sizeof reply);
+    check(strstr(reply, " did=1") != NULL, "a level changed: the state says something was done");
+    frames(12);
+    check(is("stem_drums", "90"), "kept there while rs-keylights' row is behind");
+    press("stem_lead", 1), press("stem_vocals", 1), press("stems", 1);
+    check(is("stem_vocals", "-") && is("stems", "IN THIS SONG"), "a part not there, and the first row: put back");
+    send_command("kmixed", reply, sizeof reply);
+    check(!strcmp(reply, "kmixed pdrums=90 plead=mute"), reply);
+    send_command("status", reply, sizeof reply);
+    check(!strstr(reply, "did="), "asked for: nothing waits");
+    send_command("kmix pdrums,100,0,DRUMS,-1,stem:drums,8;plead,0,0,LEAD,-1,stem:lead,10", reply, sizeof reply);
+    usleep(1100 * 1000);
+    frames(6);
+    press("stem_drums", 1), press("stem_lead", -1);
+    check(is("stem_drums", "100") && is("stem_lead", "0"), "up from 100 and down from 0: they stay, not round to the other end");
+    send_command("kmixed", reply, sizeof reply);
+    send_command("kmix keys,80,0,KEYS,1,keys,6", reply, sizeof reply);
+    frames(6);
+    check(is("stems", "NONE FOR THIS SONG") && is("stem_drums", "-"), "a song with none: said, no levels");
+    usleep(3100 * 1000);
+    frames(6);
+    check(is("stems", "RS-KEYLIGHTS ISN'T FOLLOWING"), "rs-keylights silent for 3 s: said");
+#endif
 
     // Keys typed, as on the keyboard: one at a time, pressed a frame then let go
     g_key_count = 0;
