@@ -993,13 +993,18 @@
         <summary>Guitar pedal<button type="button" class="info" aria-label="About the guitar pedal"></button><span
           class="info-text">Switches a Harley Benton DNAfx GiT's presets over USB (with dnafx-preset). On the
             Launchkey, knob 6 steps through the presets (knob 8 by ten while one is shown), the pad below it cycles
-            through your favourites, and the bottom pad holds the current tone (lit: following the song's tones).</span></summary>
+            through your favourites, and the bottom pad holds the current tone (lit: following the song's tones). While
+            following, Rocksmith's own tone comes after the last favourite; hold the pad to jump to it and back. The
+            pedal then goes to a silent preset at P001, written the first time (all presets are saved first, in Music,
+            DNAfx backups).</span></summary>
         <div class="row stepper">
           <button type="button" id="pedalDown" title="The preset before">‹</button>
           <select id="pedalSlot"></select>
           <button type="button" id="pedalUp" title="The next preset">›</button>
           <button type="button" id="pedalBack" title="Back to the preset it was on before">Back</button>
         </div>
+        <div class="row"><label title="Hear the guitar through Rocksmith's own tone, with the pedal silent (when off, the pedal is heard and the game's guitar and bass volumes are 0). Needs the game, followed">
+          <input type="checkbox" id="pedalGame"> Rocksmith's tone</label></div>
         <div class="row"><label title="Switch the pedal's preset as the song changes tone (when off, the pedal stays on its current preset)">
           <input type="checkbox" id="pedalFollows"> Follow the song's tones</label></div>
         <div class="row"><label title="Presets the Launchkey's favourites pad cycles through">Favourites
@@ -6167,6 +6172,8 @@ function showPedal(p) {
     if (changed) refreshPedalTones();
   }
   $("pedalFollows").checked = !p.hold;
+  $("pedalGame").checked = p.game;
+  $("pedalGame").disabled = !p.game && !p.game_there;
   const select = $("pedalSlot");
   if (select !== document.activeElement) select.value = p.slot == null ? "" : String(p.slot);
   $("pedalStatus").textContent = p.error ? `Can't switch presets: ${p.error}` :
@@ -6472,6 +6479,14 @@ $("pedalDown").addEventListener("click", () => act(() => api("/api/pedal", {step
 $("pedalUp").addEventListener("click", () => act(() => api("/api/pedal", {step: 1})));
 $("pedalBack").addEventListener("click", () => act(() => api("/api/pedal", {back: true})));
 $("pedalFollows").addEventListener("change", () => act(async () => showPedal(await api("/api/pedal", {hold: !$("pedalFollows").checked}))));
+$("pedalGame").addEventListener("change", () => act(async () => {
+  try {
+    showPedal(await api("/api/pedal", {game: $("pedalGame").checked}));
+  } catch (e) {
+    showPedal(state && state.pedal);  // (as it was)
+    throw e;
+  }
+}));
 $("pedalFavourites").addEventListener("change", () => act(async () => {
   const favourites = $("pedalFavourites").value.split(/[\s,]+/).filter((t) => t).map(Number);
   const s = await api("/api/settings", {pedal_favourites: favourites});

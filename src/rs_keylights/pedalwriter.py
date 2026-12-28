@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
+import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from . import dnafxtone
-from .pedal import remember_names
+from .pedal import NEEDS, SILENT, SILENT_NAME, SLOTS, PedalError, cached_names, remember_names
 from .rig import tone_def
 
 # A song's tones as presets on the DNAfx, written as it loads (song-tones, for dnafx-preset's listener to switch to):
@@ -18,6 +21,9 @@ from .rig import tone_def
 
 STATE = Path.home() / "Library" / "Application Support" / "rs-keylights" / "pedal-song-presets.json"
 BACKUPS = Path.home() / "Music" / "DNAfx backups"
+SILENT_STATE = STATE.with_name("pedal-silent-preset.json")  # the silent preset written, and where the pedal's were saved
+COMMAND = (sys.executable, "-m", "dnafx_preset")
+COMMAND_TIMEOUT = 30.0  # seconds a command of dnafx-preset's gets (the 200 presets: about 3.5)
 ACK = 0x43  # (the device's answer to a preset written)
 RETRY = 60.0  # seconds before trying a pedal again that couldn't be written
 
@@ -25,6 +31,46 @@ RETRY = 60.0  # seconds before trying a pedal again that couldn't be written
 def _client() -> Any:
     from dnafx_preset.cli import build_client, build_parser
     return build_client(build_parser().parse_args(["show", "1"]))
+
+
+def _dnafx_preset(*args: str) -> None:
+    """dnafx-preset's command, in a process of its own (hidapi, as for switching: pedal.dnafx_switcher)."""
+    child = subprocess.Popen([*COMMAND, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        out, err = child.communicate(timeout=COMMAND_TIMEOUT)
+    except subprocess.TimeoutExpired as exc:
+        child.kill()
+        raise PedalError("The pedal didn't answer: unplug it and plug it in again") from exc
+    if child.returncode:
+        if "No module named dnafx_preset" in err:
+            raise PedalError(NEEDS)
+        said = (err or out).strip().splitlines()
+        raise PedalError(said[-1].removeprefix("Error: ") if said else f"dnafx-preset failed ({child.returncode})")
+
+
+def make_silent(run: Callable[..., None] = _dnafx_preset) -> None:
+    """The silent preset (pedal.SILENT) on the pedal, written if it isn't there: all 200 presets saved first, in a new
+    folder in BACKUPS (its own to put back: dnafx-preset upload 1 "001-US Clean.bin"), and nothing written if any's
+    missing. PedalError if it can't be."""
+    names = cached_names()
+    if SILENT_STATE.exists() and (names is None or names[1].get(SILENT) == SILENT_NAME):
+        return
+    try:
+        from dnafx_preset.presetdata import PRESET_SIZE
+    except ImportError as exc:
+        raise PedalError(NEEDS) from exc
+    folder = BACKUPS / time.strftime("%Y-%m-%d %H%M%S before the silent preset")
+    run("backup", str(folder))
+    saved = [path for path in folder.glob("*.bin") if path.stat().st_size == PRESET_SIZE]
+    if {path.name[:3] for path in saved} != {f"{slot:03d}" for slot in range(1, SLOTS + 1)}:
+        raise PedalError("The pedal's presets weren't all saved: nothing written")
+    with tempfile.TemporaryDirectory() as temp:
+        file = Path(temp) / "silent.bin"
+        file.write_bytes(dnafxtone.silent_preset(SILENT, SILENT_NAME).to_bytes())
+        run("upload", str(SILENT), str(file))  # (it reads it back: not the same, it fails)
+    SILENT_STATE.parent.mkdir(parents=True, exist_ok=True)
+    SILENT_STATE.write_text(json.dumps({"slot": SILENT, "saved": str(folder)}) + "\n")
+    remember_names({SILENT: SILENT_NAME})
 
 
 class PedalWriter:

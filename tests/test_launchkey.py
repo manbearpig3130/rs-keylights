@@ -1,5 +1,5 @@
 from rs_keylights.bitmap import Bitmap
-from rs_keylights.launchkey import STATIONARY, TEMPORARY, Button, Launchkey, Pad, ScaleMode, Turn, step_at
+from rs_keylights.launchkey import STATIONARY, TEMPORARY, Button, Launchkey, Pad, Release, ScaleMode, Turn, step_at
 
 PORTS = ["CASIO USB-MIDI", "Launchkey Mini MK4 25 MIDI In", "Launchkey Mini MK4 25 DAW In"]
 
@@ -84,7 +84,7 @@ def test_pads_encoders_and_buttons_become_events():
     in_.receive(0xBF, 106, 127)  # Track back
     in_.receive(0xB6, 0x68, 2)  # a feature control's report that shares a button's number: not the button
     in_.receive(0xB6, 0x4A, 127)  # its Scale button: Scale mode on
-    assert launchkey.events() == [Pad(0, 2), Pad(1, 0), Turn(1, 2), Turn(0, -1), Button(104), Button(115), Button(115),
+    assert launchkey.events() == [Pad(0, 2), Release(0, 2), Pad(1, 0), Turn(1, 2), Turn(0, -1), Button(104), Button(115), Button(115),
                                   Turn(2, 3), Button(117), Button(106), ScaleMode(True)]
     keys = launchkey._keys_in
     keys.receive(0xE0, 0x00, 0x60)  # the pitch strip, three quarters up

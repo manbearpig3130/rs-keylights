@@ -474,7 +474,7 @@ ten at a time), round from the last to the first (as many as Other MIDI devices 
 | Control | Does |
 |---|---|
 | Knob 6 | the guitar pedal's presets; it switches once the knob rests (knob 8 while it shows: ten at a time) |
-| Pad 6, top | the next of your favourite presets (set in the **Guitar** card's **Guitar pedal**) |
+| Pad 6, top | the next of your favourite presets (set in the **Guitar** card's **Guitar pedal**), and following, Rocksmith's own tone after the last (blue). Hold it to go straight to Rocksmith's tone, or back (see [Rocksmith's tone or the pedal's](#rocksmiths-tone-or-the-pedals)) |
 | Pad 6, bottom | hold the pedal on its tone, or let it follow the song's tones again |
 | Record, while the pedal shows (following) | keep the preset shown for the song tone playing, for this song |
 | Pad 7, top | the Launchkey's keys on or off |
@@ -812,6 +812,22 @@ Music, Documents, Desktop or Downloads), or the one named on the card.
 The pedal can't be asked which preset it's on. rs-keylights goes by the last one it switched to, or the last one
 dnafx-preset's listener switched to, whichever was later. A footswitch press on the pedal isn't known. Each switch
 runs dnafx-preset in its own process, so a slow pedal can't freeze the page.
+
+### Rocksmith's tone or the pedal's
+
+Following, the guitar can be heard with Rocksmith's own tone instead of the pedal's: the stop after the last favourite
+on the Launchkey's pad 6 (or hold the pad), or **Rocksmith's tone** in the **Guitar** card. It needs the riffloop mod.
+
+| | Rocksmith's tone | The pedal's tone |
+|---|---|---|
+| The pedal | on a silent preset, P001 | on the preset you choose, or the one it was on (or the song's tone now, if it follows them) |
+| The game's Guitar and Bass volumes | back where they were (100 if they were always 0) | 0 |
+
+- The pedal's own volume can't be set over USB, so it gets a preset with no sound. It's written to **P001** the first
+  time, which takes some seconds. All 200 presets are saved before that, in a folder in `~/Music/DNAfx backups`, and
+  nothing is written if any is missing. To put P001 back: `dnafx-preset upload 1 "001-US Clean.bin"`.
+- The song's tone changes don't switch the pedal while Rocksmith's tone is on.
+- The game saves its volumes, so what they were is kept in `guitar-tone.json`, beside the page's settings.
 
 ### Song tones without RS Companion
 

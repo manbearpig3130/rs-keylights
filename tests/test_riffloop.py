@@ -189,3 +189,10 @@ def test_the_songs_parts_go_to_the_mod_and_its_state_says_whose_are_mapped(liste
     game.kgains([1.0, -0.5, 0.25])
     game.kparts(None)
     assert heard == ["kparts /tmp/song parts.pcm", "kgains 1.0000 -0.5000 0.2500", "kparts off"]
+
+
+def test_the_games_guitar_and_bass_volumes_are_read():
+    from rs_keylights.riffloop import parse
+    assert parse("riffloop hook=1 riff=0 loop=- music=80 guitar=0,62.5 parts=0:0").guitar == (0.0, 62.5)
+    assert parse("riffloop hook=1 riff=0 loop=- music=80 guitar=-,- parts=0:0").guitar is None
+    assert parse("riffloop hook=1 riff=0 loop=- music=80").guitar is None  # (an older mod)

@@ -1276,6 +1276,7 @@ def test_the_pedal_switches_from_the_page_its_presets_named_by_a_backup(server, 
     assert settings["pedal_backup_used"] == str(path) and len(settings["pedal_names"]) == 200
     assert settings["pedal_names"][48:50] == ["5050 CL", "5050 DS"]
     said = call(server, "/api/state")[1]["pedal"]
+    assert (said.pop("game"), said.pop("game_there")) == (False, False)  # (not following)
     assert said.pop("names") == 0.0 and said.pop("names_error") in (None, "no pedal in tests")  # (not read from it)
     assert said == {"slot": None, "name": "", "previous": None, "previous_name": "", "error": None,
                     "favourites": [51, 187], "hold": False, "tone": None}  # (not following)
@@ -2908,3 +2909,37 @@ def test_a_device_opened_from_two_threads_at_once_is_kept_once(tmp_path, fake_rt
     finally:
         gui.close()
     assert not fake_rtmidi.live and not fake_rtmidi.misused
+
+
+def test_following_the_guitar_goes_to_rocksmiths_own_tone_and_back_to_the_pedals(server, no_real_pedal, monkeypatch):
+    from rs_keylights import guitartone, pedal as pedal_module
+    monkeypatch.setattr(guitartone, "RELEASED", 0.05)
+    gui, game, made = server.gui, server.gui._riff_loop, []
+    gui.pedal._make_silent = lambda: made.append(True)
+    assert "Follow Rocksmith first" in call(server, "/api/pedal", {"game": True})[1]["error"]
+    call(server, "/api/follow", {})
+    assert gui.remote_info()["pedal"]["game_there"] is True
+    call(server, "/api/pedal", {"slot": 51})
+    assert wait_for(lambda: list(no_real_pedal), lambda switched: switched == [51]) == [51]
+    _, said = call(server, "/api/pedal", {"game": True})
+    assert (said["game"], said["slot"], said["hold"]) == (True, 51, False)  # (the preset and hold it goes back to)
+    assert game.guitar_levels == (100.0, 90.0)  # (muted since before this: full; the bass's as it was)
+    assert wait_for(lambda: list(no_real_pedal), lambda switched: switched == [51, 1]) == [51, 1] and made == [True]
+    assert pedal_module.HOLD_FILE.exists()  # (the listener kept from switching it with the song's tones)
+    game.guitar_levels = (70.0, 90.0)  # (turned down in the game's mixer meanwhile)
+    _, said = call(server, "/api/pedal", {"game": False})
+    assert (said["game"], said["slot"], said["previous"]) == (False, 51, None) and game.guitar_levels == (0.0, 0.0)
+    assert not pedal_module.HOLD_FILE.exists()
+    assert wait_for(lambda: list(no_real_pedal), lambda switched: len(switched) == 3) == [51, 1, 51]
+    call(server, "/api/pedal", {"hold": True})
+    call(server, "/api/pedal", {"game": True})
+    assert game.guitar_levels == (70.0, 90.0)  # (back where it was)
+    assert "no pedal preset" in str(pytest.raises(Exception, gui_keep, gui).value)
+    _, said = call(server, "/api/pedal", {"slot": 187})  # (another preset: the pedal's heard again)
+    assert (said["game"], said["slot"], said["hold"]) == (False, 187, True) and game.guitar_levels == (0.0, 0.0)
+    assert wait_for(lambda: list(no_real_pedal), lambda switched: switched[-1] == 187)[-1] == 187
+
+
+def gui_keep(gui):
+    gui._followed_now, gui._tone_playing = lambda: ("song", 1.0), lambda: {"key": "k", "own": False, "pedal": 51}
+    gui.keep_pedal_tone()

@@ -244,6 +244,13 @@ def pedal_picture(slot: int | None, name: str, said: str, muted: bool = False) -
     return picture
 
 
+def game_tone_picture(said: str, muted: bool = False) -> Bitmap:
+    """The guitar's pad on Rocksmith's own tone (the pedal silent): the presets it goes on to, and what holding it does."""
+    picture = _tone_picture("Guitar", None, "Rocksmith's tone", said, muted)
+    picture.text(1, 39, "Hold pad: DNAfx")
+    return picture
+
+
 def parts_picture(title: str, number: int | None, group: str, name: str, knobs: int, field: int,
                   muted: bool = False) -> Bitmap:
     """The knobs on the song's arrangements' tones: the one turned's (title: whose and which, e.g. "Lead tone"),

@@ -20,12 +20,14 @@ from . import homes
 # following the song's tones: song-tones', or RS Companion's) switches it too: its log says to what.
 
 SLOTS = 200
+SILENT, SILENT_NAME = 1, "SILENT"  # the preset with no sound, for when Rocksmith's own tone is heard (guitartone; the
+# user's choice: P001, US Clean, never used), and its name on the pedal
 NEEDS = "Needs dnafx-preset: uv pip install --python .venv/bin/python -e ~/git/dnafx-preset"
 BACKUP_FOLDERS = ("Music", "Documents", "Desktop", "Downloads")  # where a backup's looked for (the newest)
 BACKUP_PRESETS = b"HB80_PRESET"  # a backup's presets: after this, a record each (its number, then its name)
 FIRST_NAME, RECORD, NAME = 0x122, 194, 16  # bytes: the first one's name after it, each record, a name at most
 SIDEKICK_LOG = homes.rearmed_home() / "logs" / "sidekick-dnafx-preset.log"
-SWITCHED = re.compile(rb"Switched to slot (\d+)")
+SWITCHED = re.compile(rb"[Ss]witched to slot (\d+)")  # (or "Hold off: switched to slot 51")
 LOG_TAIL = 8192  # bytes of its log read, for the last switch
 SWITCH = (sys.executable, "-m", "dnafx_preset", "set")  # dnafx-preset switching it (the slot after)
 SWITCH_TIMEOUT = 3.0  # seconds it gets
@@ -119,11 +121,11 @@ def find_backup(home: Path | None = None) -> Path | None:
     return max(found)[1] if found else None
 
 
-def logged_slot(log: Path) -> int | None:
-    """The slot dnafx-preset's listener switched to last, from its log (None: none said)."""
+def logged_slot(log: Path, since: int = 0) -> int | None:
+    """The slot dnafx-preset's listener switched to last, from its log (what it has from since on; None: none said)."""
     try:
         with open(log, "rb") as file:
-            file.seek(max(file.seek(0, os.SEEK_END) - LOG_TAIL, 0))
+            file.seek(max(file.seek(0, os.SEEK_END) - LOG_TAIL, since))
             said = SWITCHED.findall(file.read())
     except OSError:
         return None
@@ -159,7 +161,9 @@ class Pedal:
     the listener from switching it with the song's tones (held: whether it's keeping it)."""
 
     def __init__(self, switcher: Callable[[int], None] | None = None, backup: Path | None = None,
-                 log: Path | None = None, clock: Callable[[], float] = time.time, hold_file: Path | None = None) -> None:
+                 log: Path | None = None, clock: Callable[[], float] = time.time, hold_file: Path | None = None,
+                 make_silent: Callable[[], None] = lambda: None) -> None:
+        self._make_silent = make_silent  # (sees to it that SILENT is, before it's switched to)
         self._hold_file = hold_file or HOLD_FILE
         self._switcher = switcher or dnafx_switcher()
         self._log, self._clock = log or SIDEKICK_LOG, clock
@@ -173,6 +177,8 @@ class Pedal:
         self._previous: int | None = None  # and the one before
         self._at = -math.inf  # when it was last switched here (the clock's: the log's times are the same)
         self._log_seen: float | None = None
+        self._log_end = 0  # (how much of it's been read)
+        self._insisting = False  # the switch asked for goes ahead whatever the listener does before it
         self.error: str | None = None
 
     @property
@@ -220,15 +226,23 @@ class Pedal:
             raise PedalError(f"Can't {'hold' if on else 'release'} the pedal's tone: {exc}") from exc
         return self.held
 
-    def switch(self, slot: int, wait: float = 0.0) -> int:
-        """Switches to a slot (1 to SLOTS) once wait is up, if no other's asked for by then; the slot."""
-        slot = min(max(int(slot), 1), SLOTS)
+    def switch(self, slot: int, wait: float = 0.0, insist: bool = False) -> int:
+        """Switches to a slot (1 to SLOTS) once wait is up, if no other's asked for by then, nor switched to by the
+        listener (insist: even so); the slot."""
+        return self._ask_for(min(max(int(slot), 1), SLOTS), wait, insist)
+
+    def silence(self) -> None:
+        """Switches to the silent preset (made first, if it isn't there yet). The one before stays as it was: back()
+        and switching to another know nothing of it."""
+        self._ask_for(SILENT, 0.0, True, silent=True)
+
+    def _ask_for(self, slot: int, wait: float, insist: bool, silent: bool = False) -> int:
         with self._lock:
             self._notice()
-            self._slot, self._at = slot, self._clock()
+            self._slot, self._at, self._insisting = slot, self._clock(), insist
             if self._timer is not None:
                 self._timer.cancel()
-            self._timer = threading.Timer(wait, self._send, args=(slot,))
+            self._timer = threading.Timer(wait, self._send, args=(slot, silent))
             self._timer.daemon = True
             self._timer.start()
         return slot
@@ -243,12 +257,15 @@ class Pedal:
             if self._timer is not None:
                 self._timer.cancel()
 
-    def _send(self, slot: int) -> None:
+    def _send(self, slot: int, silent: bool = False) -> None:
         with self._sending:
-            with self._lock:
-                if slot != self._slot:  # (another asked for since)
-                    return
+            if not self._still_wanted(slot):
+                return
             try:
+                if silent:
+                    self._make_silent()  # (the first time, some seconds: another may be asked for meanwhile)
+                    if not self._still_wanted(slot):
+                        return
                 self._switcher(slot)
             except Exception as exc:  # (not plugged in, or dnafx-preset missing: said, on the page and the Launchkey)
                 with self._lock:
@@ -256,7 +273,15 @@ class Pedal:
                 return
             with self._lock:
                 self.error = None
-                self._switched(slot)
+                self._insisting = False
+                if not silent:
+                    self._switched(slot)
+
+    def _still_wanted(self, slot: int) -> bool:
+        """Whether a slot's still the one to switch to: no other asked for since, or switched to by the listener."""
+        with self._lock:
+            self._notice()
+            return slot == self._slot
 
     def _switched(self, slot: int) -> None:
         if slot != self._on:
@@ -265,17 +290,21 @@ class Pedal:
     def _notice(self) -> None:
         """(Locked.) dnafx-preset's listener switching it since it was switched here: to what its log says."""
         try:
-            changed = os.stat(self._log).st_mtime
+            stat = os.stat(self._log)
         except OSError:
             return
+        changed = stat.st_mtime
         if changed == self._log_seen:
             return
-        self._log_seen = changed
+        since = self._log_end if stat.st_size > self._log_end else 0  # (what it's said since it was last read: a
+        # tone held back is said too; shorter: started again)
+        self._log_seen, self._log_end = changed, stat.st_size
         if changed <= self._at:
             return
-        slot = logged_slot(self._log)
+        slot = logged_slot(self._log, since)
         if slot is not None and 1 <= slot <= SLOTS:
-            self._slot, self._at = slot, changed
+            if not self._insisting:
+                self._slot, self._at = slot, changed
             self._switched(slot)
 
     @property

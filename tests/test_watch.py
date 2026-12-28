@@ -5,8 +5,8 @@ from fake_rtmidi import fake_rtmidi  # noqa: F401 (a fixture)
 import rs_keylights.watch as watch_module
 
 from rs_keylights.bitmap import (arrangements_picture, keys_picture, lyrics_picture, mixer_picture, parts_picture,
-                                 pedal_picture, playback_picture, song_picture, with_note)
-from rs_keylights.launchkey import PLAY, RECORD, Button, Pad, ScaleMode, Strip, Turn
+                                 pedal_picture, playback_picture, song_picture, game_tone_picture, with_note)
+from rs_keylights.launchkey import PLAY, RECORD, Button, Pad, Release, ScaleMode, Strip, Turn
 from rs_keylights.lyrics import lyric_lines
 from rs_keylights.sng import Chord, Syllable
 from rs_keylights.tones import DRUM_SETS, tone
@@ -81,6 +81,11 @@ class FakeGui:
         if "hold" in body:  # (its tone kept, or following the song's tones again)
             self.pedal = {**self.pedal, "hold": bool(body["hold"])}
             return dict(self.pedal)
+        if "game" in body:
+            self.pedal = {**self.pedal, "game": body["game"]}
+            return dict(self.pedal)
+        if self.pedal.get("game"):
+            self.pedal = {**self.pedal, "game": False}
         slot = self.pedal["previous"] if body.get("back") else body["slot"]
         if slot != self.pedal["slot"]:
             self.pedal = {**self.pedal, "slot": slot, "previous": self.pedal["slot"]}
@@ -1810,6 +1815,42 @@ def test_the_guitars_pads_go_through_its_favourites_and_hold_its_tone():
     clock.now = 4.0
     watch.step()
     assert note(watch) == ("Pedal: no favourites", None) and len(gui.pedal_calls) == 6  # (none more)
+
+
+def test_rocksmiths_own_tone_is_after_the_last_favourite_and_a_hold_away():
+    watch, gui, launchkey, clock = watching()
+    gui.info["song"], gui.pedal = gui.song, {**gui.pedal, "slot": 187, "game": False, "game_there": True}
+    watch.step()
+
+    def at(now, *events):
+        clock.now, launchkey.queued = now, list(events)
+        watch.step()
+
+    pad, up = Pad(0, GUITAR_COLUMN), Release(0, GUITAR_COLUMN)
+    at(0.5, pad)
+    assert gui.pedal_calls == []  # (a tap or a hold? not known yet)
+    at(0.6, up)
+    assert gui.pedal_calls == [({"game": True}, 0.0)]
+    assert screens(launchkey)[-1] == game_tone_picture("Pad: 051 / 187 / RS").data()
+    assert pads(launchkey)[(0, GUITAR_COLUMN)] == (45, False)
+    at(1.0, pad, up)  # (pressed and let go between two looks) round to the first
+    assert gui.pedal_calls[1:] == [({"slot": 51}, 0.0)] and not gui.pedal["game"]
+    at(2.0, pad)
+    at(2.4)
+    assert len(gui.pedal_calls) == 2
+    at(2.5)  # held: straight to Rocksmith's, while it's down
+    assert gui.pedal_calls[2:] == [({"game": True}, 0.0)]
+    at(3.0, up)  # (let go: nothing more)
+    at(4.0, pad)
+    at(4.6)  # held again: back
+    at(4.7, up)
+    assert gui.pedal_calls[3:] == [({"game": False}, 0.0)] and gui.pedal["slot"] == 51
+    at(5.0, pad, up, pad, up, pad, up)  # (187, Rocksmith's, 51: each from the one before)
+    assert [body for body, _later in gui.pedal_calls[4:]] == [{"slot": 187}, {"game": True}, {"slot": 51}]
+    gui.pedal = {**gui.pedal, "favourites": []}
+    at(6.0)
+    at(6.5, pad, up, pad, up)  # (no favourites: there and back)
+    assert [body for body, _later in gui.pedal_calls[7:]] == [{"game": True}, {"game": False}]
 
 
 def test_following_record_keeps_the_pedals_preset_shown_for_the_tone_playing():

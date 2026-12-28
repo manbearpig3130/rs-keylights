@@ -86,3 +86,39 @@ def test_names_read_from_the_pedal_win_over_the_backups_and_written_ones_join_th
     assert p.name(194) == "P194" and p.names_version > 0
     remember_names({194: "AMNTDIST"})
     assert p.name(194) == "AMNTDIST" and p.name(195) == "P195"
+
+
+def test_the_silent_preset_is_written_once_after_every_preset_is_saved(tmp_path, monkeypatch):
+    from rs_keylights import pedal, pedalwriter
+    from rs_keylights.dnafxtone import silent_preset
+    ran, short = [], [False]
+
+    def run(command, *args):
+        ran.append(command)
+        if command == "backup":
+            folder = pedalwriter.Path(args[0])
+            folder.mkdir(parents=True)
+            for slot in range(1, 200 if short[0] else 201):
+                (folder / f"{slot:03d}-P{slot}.bin").write_bytes(bytes(159))
+        else:
+            assert args[0] == "1"  # (P001, and no other)
+            written = Preset.from_bytes(pedalwriter.Path(args[1]).read_bytes())
+            assert (written.slot, written.name) == (1, "SILENT")
+            assert written.blocks["AMP"].on and written.blocks["AMP"].values[5] == 0  # (its master)
+            assert written.blocks["DS/OD"].on and written.blocks["DS/OD"].values[0] == 0  # (its volume)
+    short[0] = True
+    try:
+        pedalwriter.make_silent(run)
+        raise AssertionError("written without every preset saved")
+    except pedal.PedalError as exc:
+        assert "nothing written" in str(exc) and ran == ["backup"]
+    short[0], ran[:] = False, []
+    monkeypatch.setattr(pedalwriter.time, "strftime", lambda _format: "later")  # (a folder of its own)
+    pedalwriter.make_silent(run)
+    pedalwriter.make_silent(run)  # (there already)
+    assert ran == ["backup", "upload"]
+    pedal.remember_names({slot: "US Clean" for slot in range(1, 201)}, every=True)  # (put back on the pedal since)
+    monkeypatch.setattr(pedalwriter.time, "strftime", lambda _format: "later still")
+    pedalwriter.make_silent(run)
+    assert ran == ["backup", "upload"] * 2 and pedal.cached_names()[1][1] == "SILENT"
+    assert silent_preset(1, "SILENT").to_bytes()[0] == 1

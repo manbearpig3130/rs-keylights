@@ -58,6 +58,13 @@ class Pad:
 
 
 @dataclass(frozen=True)
+class Release:
+    """A pad let go."""
+    row: int
+    column: int
+
+
+@dataclass(frozen=True)
 class Turn:
     encoder: int  # 0 to 7, left to right
     steps: int  # clockwise: more than 0
@@ -191,13 +198,13 @@ class Launchkey:
             except Exception:
                 return False
 
-    def events(self) -> list[Pad | Turn | Button | ScaleMode | Strip]:
+    def events(self) -> list[Pad | Release | Turn | Button | ScaleMode | Strip]:
         """What was pressed, turned and slid since the last call."""
         return [event for _port, _message, event in self.received() if event is not None]
 
-    def received(self) -> list[tuple[str, list[int], Pad | Turn | Button | ScaleMode | Strip | None]]:
+    def received(self) -> list[tuple[str, list[int], Pad | Release | Turn | Button | ScaleMode | Strip | None]]:
         """Everything that came since the last call: its port ("DAW" or "MIDI"), the message, and what it means."""
-        found: list[tuple[str, list[int], Pad | Turn | Button | ScaleMode | Strip | None]] = []
+        found: list[tuple[str, list[int], Pad | Release | Turn | Button | ScaleMode | Strip | None]] = []
         while True:
             try:
                 from_keys, message, at = self._received.get_nowait()
@@ -260,16 +267,16 @@ class Launchkey:
             return Strip("pitch", message[1] | message[2] << 7, at)
         return None
 
-    def _event(self, message: list[int]) -> Pad | Turn | Button | ScaleMode | None:
+    def _event(self, message: list[int]) -> Pad | Release | Turn | Button | ScaleMode | None:
         if message and message[0] in REALTIME_START_STOP:
             return Button(PLAY)
         if len(message) < 3:
             return None
         status, number, value = message[0], message[1], message[2]
-        if status == 0x90 and value > 0:
+        if status in (0x90, 0x80):
             for row, notes in enumerate(PADS):
                 if number in notes:
-                    return Pad(row, notes.index(number))
+                    return (Pad if status == 0x90 and value > 0 else Release)(row, notes.index(number))
         if status & 0xF0 == 0xB0:
             if status == 0xBF and number in ENCODERS and value != 64:
                 return Turn(ENCODERS.index(number), value - 64)

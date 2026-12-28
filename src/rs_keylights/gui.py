@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any, Callable, cast
 from urllib.parse import ParseResult, parse_qs, quote, urlparse
 
+from .guitartone import GuitarTone, GuitarToneError
 from .follow import DEFAULT_OVERLAY_PORT, OverlayClient, PartsFor
 from .keyboard import (DEFAULT_CHANNEL, DEFAULT_PORT, MAX_LIT, NORMAL_VOLUME, PROGRAMS, Keyboard, KeyboardError,
                        Synth, keyboard_name, midi_outputs)
@@ -49,6 +50,7 @@ from .songaudio import SongAudio, song_samples
 from .listen import BASS_LOWEST, DEVICE as GUITAR_INPUT, LOWEST, Listener, OnsetListener
 from .lyrics import Line, lyric_lines
 from .pedal import SLOTS as PEDAL_SLOTS, Pedal, PedalError
+from .pedalwriter import make_silent
 from .pedaltones import PedalTones, PedalTonesError
 from .plays import Recorder, judge, runs_of
 from .riffloop import GameLoop, GameSongs, RiffLoop
@@ -531,7 +533,7 @@ class Gui:
         watch_factory: Callable[[Gui], Watch] = Watch,
         trace: Callable[[dict[str, object]], None] | None = None,
         synth_factory: Callable[[str], Synth] = Synth,
-        pedal_factory: Callable[[], Pedal] = Pedal,
+        pedal_factory: Callable[[], Pedal] = lambda: Pedal(make_silent=make_silent),
         riff_loop: RiffLoop | None = None,
         pedal_tones_factory: Callable[[Callable[[int | None], str]], PedalTones] = PedalTones,
         audio_stream: Callable[..., Any] | None = None,
@@ -723,6 +725,7 @@ class Gui:
         self.play_version = 0
         self._play_saved = False
         self.songs_file = self.settings_file.with_name("songs.json")
+        self.guitar_tone = GuitarTone(self.pedal, self._riff_loop, self.settings_file.with_name("guitar-tone.json"))
         self._by_key: dict[str, str] | None = None  # (song key -> id, for the keys only one song has)
         self._making: dict[str, dict[str, Any]] = {}  # drum parts being made (or that failed), by song: step, error
         # The game's song list sorted by artist, as last seen following (song keys in its order): where songs with the
@@ -3586,6 +3589,7 @@ class Gui:
             said = self._riff_loop.status()
             at = said.time if said is not None else None
             self._game_time, self._game_said = (now, at), said
+            self.guitar_tone.look(said)
             sent_for = self._riff_song
             if said is not None and said.loop is None and sent_for is not None:  # (the game started again since:
                 # the mod's lost it)
@@ -4241,11 +4245,15 @@ class Gui:
     def pedal_info(self) -> dict[str, Any]:
         """The pedal's preset as far as it's known (None: not known) and its name, the one before, why it couldn't
         be switched (None: it could), the favourites the Launchkey's pad goes through, and whether its tone's held
-        (not switched with the song's tones)."""
-        pedal = self.pedal
-        slot, previous = pedal.slot, pedal.previous
+        (not switched with the song's tones). On Rocksmith's own tone ("game"; "game_there": it can be, the game
+        followed), the pedal's silent: its preset and hold are those it goes back to."""
+        pedal, tone = self.pedal, self.guitar_tone
+        slot, previous = tone.slot if tone.on else pedal.slot, pedal.previous
+        with self._lock:
+            following = isinstance(self._session, Following) and self._session.running
         return {"slot": slot, "name": pedal.name(slot), "previous": previous, "previous_name": pedal.name(previous),
-                "error": pedal.error, "favourites": list(self.settings["pedal_favourites"]), "hold": pedal.held,
+                "error": pedal.error, "favourites": list(self.settings["pedal_favourites"]), "hold": tone.held if tone.on else pedal.held,
+                **tone.info(self._game_said if following else None),
                 "tone": self._tone_playing(), "names": pedal.names_version, "names_error": self._names_error}
 
     def _read_pedal_names(self) -> None:
@@ -4528,6 +4536,8 @@ class Gui:
         tone = self._tone_playing()
         if current is None or tone is None:
             raise GuiError("No song tone playing")
+        if self.guitar_tone.on:
+            raise GuiError("On Rocksmith's tone: no pedal preset to keep")
         slot = slot if slot is not None else self.pedal.slot
         if slot is None:
             raise GuiError("The pedal's preset isn't known")
@@ -4545,23 +4555,54 @@ class Gui:
         """Switches the pedal: to a slot ("slot"), some on from the one it's on ("step", round from the last to the
         first), or back to the one before ("back"); after later seconds, if it's not switched again by then. Or
         holds its tone ("hold": true; dnafx-preset's listener doesn't switch it with the song's tones), or lets it
-        follow them again (false)."""
+        follow them again (false). Or has the guitar heard with Rocksmith's own tone ("game": true; the pedal silent,
+        the game's guitar volume up), or the pedal's again (false; switching the pedal does that too)."""
+        tone = self.guitar_tone
+        if "game" in body:
+            with self._lock:
+                following = isinstance(self._session, Following) and self._session.running
+            if body["game"] and not following:
+                raise GuiError("Follow Rocksmith first: it's its guitar tone")
+            try:
+                if body["game"]:
+                    tone.game()
+                else:
+                    tone.pedal(fallback=next(iter(self.settings["pedal_favourites"]), None))
+            except (GuitarToneError, PedalError, OSError) as exc:
+                raise GuiError(str(exc)) from exc
+            self._game_time = (-math.inf, None)  # (its volumes: asked again)
+            return self.pedal_info()
         if "hold" in body:
             try:
-                self.pedal.hold(bool(body["hold"]))
+                if tone.on:
+                    tone.hold(bool(body["hold"]))
+                else:
+                    self.pedal.hold(bool(body["hold"]))
             except PedalError as exc:
                 raise GuiError(str(exc)) from exc
             return self.pedal_info()
+        if body.get("back") and tone.on:
+            return self.set_pedal({"game": False})
         if body.get("back"):
             if self.pedal.back() is None:
                 raise GuiError("No preset to go back to")
         elif "step" in body:
-            steps, slot = int(_number(body["step"], "step", -PEDAL_SLOTS, PEDAL_SLOTS)), self.pedal.slot
+            steps, slot = int(_number(body["step"], "step", -PEDAL_SLOTS, PEDAL_SLOTS)), self.pedal_info()["slot"]
             base = slot if slot is not None else 0 if steps > 0 else 1
-            self.pedal.switch((base - 1 + steps) % PEDAL_SLOTS + 1, later)
+            self._switch_pedal((base - 1 + steps) % PEDAL_SLOTS + 1, later)
         else:
-            self.pedal.switch(int(_number(body.get("slot"), "preset", 1, PEDAL_SLOTS)), later)
+            self._switch_pedal(int(_number(body.get("slot"), "preset", 1, PEDAL_SLOTS)), later)
         return self.pedal_info()
+
+    def _switch_pedal(self, slot: int, later: float) -> None:
+        """The pedal switched to a slot; on Rocksmith's tone, the pedal's heard again too."""
+        if not self.guitar_tone.on:
+            self.pedal.switch(slot, later)
+            return
+        try:
+            self.guitar_tone.pedal(slot, later)
+        except (PedalError, OSError) as exc:
+            raise GuiError(str(exc)) from exc
 
     def _follow_parts(self) -> PartsFor:
         """The parts to play while an arrangement is played, and their lit keys."""

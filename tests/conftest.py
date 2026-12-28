@@ -49,6 +49,11 @@ def no_real_pedal_presets(monkeypatch, tmp_path):
     """No test reads or writes what this Mac remembers of the DNAfx's song slots, or its backups."""
     monkeypatch.setattr(pedalwriter, "STATE", tmp_path / "pedal-song-presets.json")
     monkeypatch.setattr(pedalwriter, "BACKUPS", tmp_path / "DNAfx backups")
+    monkeypatch.setattr(pedalwriter, "SILENT_STATE", tmp_path / "pedal-silent-preset.json")
+
+    def no_pedal(*args):
+        raise pedal.PedalError("no pedal in tests")
+    monkeypatch.setattr(pedalwriter.make_silent, "__defaults__", (no_pedal,))
 
 
 @pytest.fixture(autouse=True)
@@ -86,6 +91,8 @@ class FakeRiffLoop:
         self.riff_accelerator = None  # (its Accelerator, as the game has it)
         self.riff_speed = None  # (Riff Repeater's, as the game has it; None: a mod that doesn't say)
         self.music_level = 80.0  # (the game's Music volume; None: a mod without it)
+        self.guitar_levels = (0.0, 90.0)  # (its Guitar and Bass volumes; None: a mod without them)
+        self.gone = False  # (the game not there: no answer to status and guitar)
         self.game_time = None  # (the game's own song time and screen, as its time command says; None: no answer)
         self.note_counts = None  # (the player's note counts, as its notes command says; None: no answer)
         self.kmix_rows, self.kmix_moved = None, {}  # (its MIXER's rows, as sent; what was done there in the game)
@@ -109,9 +116,17 @@ class FakeRiffLoop:
     def notes(self, since):
         return self.note_counts
 
+    def guitar(self, guitar, bass):
+        self.sent.append(("guitar", guitar, bass))
+        if self.guitar_levels is not None and not self.gone:
+            self.guitar_levels = (float(guitar), float(bass))
+        return self.status()
+
     def status(self):
+        if self.gone:
+            return None
         return GameLoop(True, False, self.range, None, self.screen, 0, self.riff_speed, self.riff_accelerator, self.music_level,
-                        (self.parts_id, 0))
+                        (self.parts_id, 0), self.guitar_levels)
 
     def kparts(self, path):
         from rs_keylights import gameparts

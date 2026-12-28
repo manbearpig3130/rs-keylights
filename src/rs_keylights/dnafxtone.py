@@ -188,6 +188,18 @@ def pedal_preset(converted: Converted, slot: int, name: str) -> Any:
     return Preset(slot, name[:14], blocks, expression)
 
 
+def silent_preset(slot: int, name: str) -> Any:
+    """A preset with no sound, for when the guitar's heard some other way: the drive and the amp on, each with its
+    volume at 0 (either one silent is enough), and the expression pedal on nothing."""
+    preset = copy.deepcopy(TEMPLATE)
+    blocks = preset["effectModule"]
+    blocks["DS/OD"]["SWITCH"], blocks["AMP"]["SWITCH"] = 1, 1
+    blocks["DS/OD"]["Data"].update({"VOLUME": 0, "GAIN": 0})
+    blocks["AMP"]["Data"].update({"MST": 0, "GAIN": 0})
+    preset["Exp"]["FUN_SWITCH"] = 0
+    return pedal_preset(Converted(preset), slot, name)
+
+
 def short_name(tone_key: str, taken: set[str] = frozenset()) -> str:  # type: ignore[assignment]
     """A preset's name the editor takes (its long names it doesn't): 8 letters and digits at most, as a person would
     shorten it: the song's part of the tone's key without its vowels (but the first), 4 of them, then its own part's

@@ -38,6 +38,7 @@ class GameLoop:
     music: float | None = None  # the game's Music volume (its mixer's, 0 to 100); None: not known (yet), or an older mod
     parts: tuple[int, int] | None = None  # the song's parts mapped (kparts): their file ID (0: none) and the blocks of
     # the game's song mixed with them so far; None: an older mod
+    guitar: tuple[float, float] | None = None  # the game's Guitar and Bass volumes, as music
 
     @property
     def playing(self) -> bool:
@@ -118,6 +119,11 @@ def parse(answer: str) -> GameLoop | None:
     except (KeyError, ValueError):
         music = None
     try:
+        guitar, bass = (float(level) for level in fields["guitar"].split(","))
+        volumes = (guitar, bass)
+    except (KeyError, ValueError):
+        volumes = None
+    try:
         speed = float(fields["speed"])
     except (KeyError, ValueError):
         speed = -1.0
@@ -125,7 +131,7 @@ def parse(answer: str) -> GameLoop | None:
     parts = (int(file_id), int(mixed)) if file_id.isdigit() and mixed.isdigit() else None
     return GameLoop(fields.get("hook") == "1", fields.get("riff") == "1", (ends[0], ends[1]) if len(ends) == 2 else None,
                     at, screen if screen and screen != "-" else None, int(keys) if keys.isdigit() else 0,
-                    speed if speed > 0 else None, {"1": True, "0": False}.get(fields.get("accel", "")), music, parts)
+                    speed if speed > 0 else None, {"1": True, "0": False}.get(fields.get("accel", "")), music, parts, volumes)
 
 
 class RiffLoop:
@@ -231,6 +237,10 @@ class RiffLoop:
     def music(self, level: float) -> GameLoop | None:
         """The game's Music volume (its mixer's: the song), 0 to 100, at once."""
         return self._send(f"music {level:g}")
+
+    def guitar(self, guitar: float, bass: float) -> GameLoop | None:
+        """The game's Guitar and Bass volumes (its mixer's: how loud its tones play you), 0 to 100, at once."""
+        return self._send(f"guitar {guitar:g} {bass:g}")
 
     def status(self) -> GameLoop | None:
         return self._send("status")

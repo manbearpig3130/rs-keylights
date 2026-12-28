@@ -8,11 +8,11 @@ from typing import Any, Callable, Protocol
 
 import math
 
-from .bitmap import (FASTEST, SLOWEST, WIDTH, Bitmap, arrangements_picture, keys_picture, lyrics_picture, mixer_picture,
+from .bitmap import (FASTEST, SLOWEST, WIDTH, Bitmap, arrangements_picture, game_tone_picture, keys_picture, lyrics_picture, mixer_picture,
                      parts_picture, pedal_picture, playback_picture, song_bar, song_picture, warmup_picture, with_note,
                      with_progress, wrap)
 from .launchkey import (ENCODER_BUTTONS, PLAY, RECORD, SIDE_BUTTONS, STATIONARY, TEMPORARY, TRACK_BUTTONS, Button,
-                        Launchkey, Pad, ScaleMode, Strip, Turn, step_at)
+                        Launchkey, Pad, Release, ScaleMode, Strip, Turn, step_at)
 from .chords import NAMES, chord_name
 from .keyboard import PROGRAMS
 from .lyrics import Line
@@ -103,6 +103,7 @@ MIXER_ARRANGEMENTS = 6  # in the mixer, one more: knob 6 and its pads a 6th arra
 GUITAR_COLUMN = 5  # knob 6 and the pads under it: the guitar (its pedal's presets, whether its tone's held)
 KEYS_COLUMN = 6  # knob 7 and the pads under it: its keys, a part of their own
 PEDAL_WAIT = 0.4  # seconds knob 6 rests on a preset before the pedal switches to it
+GUITAR_HELD = 0.5  # seconds its top pad's held to go to Rocksmith's own tone, or back to the pedal's
 PEDAL_JUMP = 10  # presets a step of knob 8, while the pedal's on the screen
 LOOP_KNOBS, SEEK_KNOB = (0, 1), 2  # playing the song: knobs 1 and 2 the loop's start and end (beats: above their
 # pads), knob 3 moves through it,
@@ -178,6 +179,7 @@ TONIC, IN_SCALE, ALSO = 5, 3, 49  # palette colours: the scale view
 SOUND_ON, SOUND_OFF, FOLLOWING, NOT_FOLLOWING = 21, 5, 37, 39  # the right column's pads
 KEYS_ON, KEYS_RGB = 49, (60, 0, 127)  # its keys' pads: purple
 GUITAR_ON, GUITAR_RGB = 13, (127, 100, 0)  # the guitar's pads: yellow
+GUITAR_GAME = 45  # its top one on Rocksmith's own tone: blue
 MUTED_PAD = 5  # an arrangement (or its keys) muted, in the mixer: red
 # The mixer's other page (the down arrow, while Func keeps it up; the up arrow: the arrangements' again): the song's
 # own audio (the page's 🎵), its parts (stems) a knob each and the pad on top its mute, knob 8 its volume and the
@@ -491,6 +493,7 @@ class Watch:
         self._lyrics_until = 0.0
         self._lyric_strip: tuple[int, int, float] | None = None  # the pitch strip going through them: where, its
         # step, and when
+        self._guitar_down: float | None = None  # the guitar's top pad held: since when (what it does waits for it)
         self._part_turned = 0  # the arrangement whose knob was last turned
         self._picture_of: str | None = None  # the picture on the screen for a while: "speed", "position",
         # "section", "loop", "keys", "parts", "mixer" or "playback"
@@ -525,8 +528,19 @@ class Watch:
         used = False
         if launchkey is not None and self._info is not None:
             for event in launchkey.events():
-                self._try(lambda: self._on(event, now))
+                if isinstance(event, Release):
+                    if self._guitar_down is None or (event.row, event.column) != (0, GUITAR_COLUMN):
+                        continue
+                    self._guitar_down = None
+                    self._try(lambda: self._next_guitar_tone(self._info or {}, now))
+                else:
+                    self._try(lambda: self._on(event, now))
                 self._next_info, used = 0.0, True  # show what it did at once
+        if self._guitar_down is not None and (launchkey is None or now - self._guitar_down >= GUITAR_HELD):
+            self._guitar_down = None
+            if launchkey is not None:
+                self._guitar_tone(not self._pedal_now(self._info or {}).get("game"), now)
+                self._next_info, used = 0.0, True
         self._glide(now)
         if launchkey is not None and (self._info or {}).get("mode") == "follow":
             moved = self.gui.game_browse()  # (the game's song list moved by itself: shown as the strip shows one)
@@ -890,6 +904,8 @@ class Watch:
                 pass
             elif not guitar:
                 picture[(0, GUITAR_COLUMN)] = ("palette", 0, False)
+            elif pedal.get("game"):
+                picture[(0, GUITAR_COLUMN)] = ("palette", GUITAR_GAME, False)
             elif pedal.get("slot") in (pedal.get("favourites") or ()):
                 picture[(0, GUITAR_COLUMN)] = ("palette", GUITAR_ON, False)
             else:
@@ -1304,26 +1320,51 @@ class Watch:
 
     def _guitar_column(self, event: Pad | Turn, info: dict[str, Any], now: float) -> None:
         """Column 6, the guitar: knob 6 its pedal's presets, the top pad the next of its favourites (the first, on
-        none of them), the bottom one whether the pedal switches with the song's tones (or keeps the tone it's on:
+        none of them) and, following, Rocksmith's own tone after the last (held: straight there, or back; so what it
+        does waits till it's let go), the bottom one whether the pedal switches with the song's tones (or keeps the tone it's on:
         held)."""
         if isinstance(event, Turn):
             self._turn_pedal(event.steps, False, info, now)
         elif event.row == 0:
-            pedal = info.get("pedal") or {}
-            favourites = list(pedal.get("favourites") or ())
-            slot = self._pending.get(("pedal", "slot")) or pedal.get("slot")
-            if not favourites:
-                self._said_by_pad(now, "Pedal: no favourites")
-                return
-            slot = favourites[(favourites.index(slot) + 1) % len(favourites)] if slot in favourites else favourites[0]
-            if self._try(lambda: self.gui.set_pedal({"slot": slot})):
-                self._pending[("pedal", "slot")] = slot
-                self._show_for_a_while("pedal", now)
+            pedal = self._pedal_now(info)
+            if pedal.get("game") or pedal.get("game_there"):
+                self._guitar_down = now
+            else:
+                self._next_guitar_tone(info, now)
         else:
             held: list[bool] = []
             hold = not (info.get("pedal") or {}).get("hold")
             if self._try(lambda: held.append(self.gui.set_pedal({"hold": hold})["hold"])):
                 self._said_by_pad(now, "Pedal: tone held" if held[0] else "Pedal: song tones")
+
+    def _pedal_now(self, info: dict[str, Any]) -> dict[str, Any]:
+        """The pedal, as what was sent since has it."""
+        sent = {field: value for (what, field), value in self._pending.items() if what == "pedal"}
+        return {**(info.get("pedal") or {}), **sent}
+
+    def _next_guitar_tone(self, info: dict[str, Any], now: float) -> None:
+        """The guitar's top pad: the next of the pedal's favourites, then (following) Rocksmith's own tone."""
+        pedal = self._pedal_now(info)
+        favourites, slot, game = list(pedal.get("favourites") or ()), pedal.get("slot"), bool(pedal.get("game"))
+        if not game and pedal.get("game_there") and (not favourites or slot == favourites[-1]):
+            self._guitar_tone(True, now)
+        elif not favourites:
+            if game:
+                self._guitar_tone(False, now)
+            else:
+                self._said_by_pad(now, "Pedal: no favourites")
+        else:
+            on = not game and slot in favourites
+            slot = favourites[(favourites.index(slot) + 1) % len(favourites)] if on else favourites[0]
+            if self._try(lambda: self.gui.set_pedal({"slot": slot})):
+                self._pending[("pedal", "slot")], self._pending[("pedal", "game")] = slot, False
+                self._show_for_a_while("pedal", now)
+
+    def _guitar_tone(self, game: bool, now: float) -> None:
+        """The guitar heard with Rocksmith's own tone, or the pedal's again."""
+        if self._try(lambda: self.gui.set_pedal({"game": game})):
+            self._pending[("pedal", "game")] = game
+            self._show_for_a_while("pedal", now)
 
     def _pedal_shown(self, now: float) -> bool:
         """The pedal's picture on the screen, with a song tone playing (following): Record keeps its preset for it."""
@@ -1337,7 +1378,7 @@ class Watch:
         steps *= PEDAL_JUMP if jump else 1
         base = slot if slot is not None else 0 if steps > 0 else 1
         slot = (base - 1 + steps) % PEDAL_SLOTS + 1
-        self._pending[("pedal", "slot")] = slot
+        self._pending[("pedal", "slot")], self._pending[("pedal", "game")] = slot, False
         self._try(lambda: self.gui.set_pedal({"slot": slot}, later=PEDAL_WAIT))
         self._show_for_a_while("pedal", now)
 
@@ -1845,12 +1886,16 @@ class Watch:
         if self._picture_of == "arrangements":
             return ("arrangements", muted), lambda: arrangements_picture(muted)
         if self._picture_of == "pedal":
-            pedal = info.get("pedal") or {}
-            slot = self._pending.get(("pedal", "slot")) or pedal.get("slot")
+            pedal = self._pedal_now(info)
+            slot = pedal.get("slot")
             name, favourites, error = self.gui.pedal_name(slot), pedal.get("favourites") or (), pedal.get("error")
+            stops = " / ".join([f"{favourite:03d}" for favourite in favourites] + ["RS"] * bool(pedal.get("game_there")))
+            if pedal.get("game"):
+                said = _pedal_trouble(error) if error else f"Pad: {stops}"
+                return ("game tone", said, muted), lambda: game_tone_picture(said, muted)
             playing = pedal.get("tone") or {}
             said = (_pedal_trouble(error) if error else _pedal_tone_said(playing, slot) if playing else
-                    "Pad: " + " / ".join(f"{favourite:03d}" for favourite in favourites) if favourites else "")
+                    f"Pad: {stops}" if stops else "")
             return ("pedal", slot, name, said, muted), lambda: pedal_picture(slot, name, said, muted)
         if self._picture_of == "keys":
             found = tone(self._keys_tone(info))
