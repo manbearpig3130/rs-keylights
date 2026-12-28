@@ -1007,6 +1007,9 @@
           <input type="checkbox" id="pedalGame"> Rocksmith's tone</label></div>
         <div class="row"><label title="Switch the pedal's preset as the song changes tone (when off, the pedal stays on its current preset)">
           <input type="checkbox" id="pedalFollows"> Follow the song's tones</label></div>
+        <div class="row"><label title="Run what switches the pedal with the song's tones (song-tones and dnafx-preset's listener) while rs-keylights runs. One that's running already, started by sidekicks, say, isn't started again">
+          <input type="checkbox" id="pedalPrograms"> Start the tone switching with rs-keylights</label></div>
+        <div id="pedalProgramsSaid" class="muted small"></div>
         <div class="row"><label title="Presets the Launchkey's favourites pad cycles through">Favourites
           <input id="pedalFavourites" placeholder="51, 187"></label></div>
         <div class="row"><button type="button" id="pedalNamesRead" title="Read the preset names from the pedal (also done at startup and whenever song presets are written)">Read names from the pedal</button>
@@ -6172,6 +6175,9 @@ function showPedal(p) {
     if (changed) refreshPedalTones();
   }
   $("pedalFollows").checked = !p.hold;
+  $("pedalPrograms").checked = p.programs.on;
+  $("pedalPrograms").disabled = !p.programs.on && !p.programs.there;
+  $("pedalProgramsSaid").textContent = p.programs.said;
   $("pedalGame").checked = p.game;
   $("pedalGame").disabled = !p.game && !p.game_there;
   const select = $("pedalSlot");
@@ -6478,6 +6484,7 @@ $("pedalSlot").addEventListener("change", () => {
 $("pedalDown").addEventListener("click", () => act(() => api("/api/pedal", {step: -1})));
 $("pedalUp").addEventListener("click", () => act(() => api("/api/pedal", {step: 1})));
 $("pedalBack").addEventListener("click", () => act(() => api("/api/pedal", {back: true})));
+$("pedalPrograms").addEventListener("change", () => act(async () => showPedal(await api("/api/pedal", {programs: $("pedalPrograms").checked}))));
 $("pedalFollows").addEventListener("change", () => act(async () => showPedal(await api("/api/pedal", {hold: !$("pedalFollows").checked}))));
 $("pedalGame").addEventListener("change", () => act(async () => {
   try {
