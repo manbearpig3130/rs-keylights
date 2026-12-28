@@ -59,6 +59,7 @@ static const char *g_slider_key;
 static unsigned char *g_slider_watched;  // (another slider: Riff Repeater's Speed)
 static float g_music = 80.0f;  // the mixer's Music volume, the profile's option; how often it was set, and asked
 static int g_music_sets, g_music_asks;  // for
+static float g_guitar = 70.0f, g_bass = 90.0f;  // and its Guitar and Bass volumes
 
 static int g_guest_calls;  // (the game's functions called, any)
 
@@ -110,6 +111,16 @@ uint64_t rc_call_guest(uint64_t fn, const uint64_t *ints, int nint, const uint64
         !strcmp((const char *)(uintptr_t)ints[1], "MusicVolume")) {  // (the profile's option set)
         memcpy(&g_music, &dbls[0], sizeof g_music);
         g_music_sets++;
+    }
+    if ((fn - rc_slide == 0x1001c1bd0 || fn - rc_slide == 0x1001c1540) && nint >= 2 && ints[0] == 0) {
+        const char *option = (const char *)(uintptr_t)ints[1];
+        float *level = !strcmp(option, "GuitarVolume") ? &g_guitar : !strcmp(option, "BassVolume") ? &g_bass : NULL;
+        if (level && ndbl == 1)
+            memcpy(level, &dbls[0], sizeof *level);
+        else if (level && nint == 3) {
+            *(float *)(uintptr_t)ints[2] = *level;
+            return 1;
+        }
     }
     if (fn - rc_slide == 0x1001c1540 && nint == 3 && ints[0] == 0 && !strcmp((const char *)(uintptr_t)ints[1], "MusicVolume")) {
         *(float *)(uintptr_t)ints[2] = g_music;
@@ -300,7 +311,7 @@ int main(int argc, char **argv) {
 
     check(hook("rr_speed_ratio") >= 0 && hook("game_frame") >= 0, "it hooks Riff Repeater's speed and the frames");
     send_command("status", reply, sizeof reply);
-    check(!strcmp(reply, "riffloop hook=1 riff=0 loop=- ctl=0 phrases=- speed=-1 accel=-1 passes=-1 screen=- keys=0 music=- parts=0:0"), reply);
+    check(!strcmp(reply, "riffloop hook=1 riff=0 loop=- ctl=0 phrases=- speed=-1 accel=-1 passes=-1 screen=- keys=0 music=- guitar=-,- parts=0:0"), reply);
     send_command("time", reply, sizeof reply);
     check(!strcmp(reply, "time t=- screen=- arr=-"), reply);
     send_command("status", reply, sizeof reply);  // (asked for: its speed and music read on the next frame)
@@ -328,7 +339,7 @@ int main(int argc, char **argv) {
     check(g_picks == 2, "picked once, as it's made");
     send_command("status", reply, sizeof reply);
     check(!strcmp(reply, "riffloop hook=1 riff=1 loop=42.500,75.500 ctl=1 t=50.000 from=riff phrases=5-9 speed=70 accel=0 "
-                         "passes=-1 screen=LearnASong_Game keys=0 music=- parts=0:0"), reply);
+                         "passes=-1 screen=LearnASong_Game keys=0 music=- guitar=-,- parts=0:0"), reply);
     send_command("time", reply, sizeof reply);
     check(!strcmp(reply, "time t=50.0000 screen=LearnASong_Game arr=-"), reply);  // (just the time: following it closely)
 
@@ -720,6 +731,15 @@ int main(int argc, char **argv) {
     frame();
     send_command("status", reply, sizeof reply);
     check(strstr(reply, " music=40") != NULL, reply);
+    check(strstr(reply, " guitar=70,90 ") != NULL, reply);  // (its Guitar and Bass volumes, as it has them)
+    send_command("guitar 0 12.5", reply, sizeof reply);
+    check(strstr(reply, " guitar=0,12.5 ") && g_guitar == 70.0f, "guitar: as it will be, not set from the listener's thread");
+    frame();
+    check(g_guitar == 0.0f && g_bass == 12.5f && g_music == 40.0f, "both set, the music left as it was");
+    send_command("guitar 50", reply, sizeof reply);
+    check(!strncmp(reply, "riffloop error", 14), "guitar: both levels, or neither");
+    send_command("guitar 50 101", reply, sizeof reply);
+    check(!strncmp(reply, "riffloop error", 14), "no bass volume past 100");
     // Its mixer menu open: found by its class, its Music slider (the second here) given the level and shown
     static unsigned char *volatile mixer_kept;
     static unsigned char names[2 * 0x20], slider_keys[2 * 0x20];

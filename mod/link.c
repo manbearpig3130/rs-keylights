@@ -51,6 +51,8 @@
 //              pressed for a frame, then let go; KEYS_WAITING at most waiting)
 //   music V    the game's Music volume (its mixer's: the song), V from 0 to 100, at once: the mixer's own setting,
 //              as its menu sets it (the menu, open, moves its slider; kept with the profile)
+//   guitar G B  the game's Guitar and Bass volumes (its mixer's: your own guitar, or bass, as the game's tones sound
+//              it), as music sets the Music's
 //   kparts PATH  the song's parts from rs-keylights (its stems, split there: BS-RoFormer SW or Demucs) mixed into the
 //              game's own song as it plays, each at a level of its own: PATH their file (rs-keylights writes it, its
 //              layout at "The song's parts" below), mapped; "kparts off": none
@@ -91,7 +93,7 @@
 // memory outside it), and screen the game's screen ("-": none yet): a song playing,
 // "..._Game" (LearnASong_Game, NonStopPlay_Game...), paused, "..._Pause"; keys how many keys are waiting to be
 // typed; and music the game's Music volume as it is (0 to 100, whoever set it; "-": not known yet, the answer
-// after has it). What it does goes to the game's log (logs/last-run.log).
+// after has it), guitar its Guitar and Bass volumes so ("guitar=80,100", "-,-"). What it does goes to the game's log (logs/last-run.log).
 #ifdef __linux__
 #define _GNU_SOURCE  // (RTLD_DEFAULT, process_vm_readv)
 #endif
@@ -189,7 +191,10 @@ static unsigned g_frames;  // (the game's thread) frames gone
 #define OPTION_FLOAT 0x1001c1540  // (player, name, float *value) -> bool: a profile's option, a number
 #define SET_OPTION_FLOAT 0x1001c1bd0  // (player, name, float value): set, and said to those listening if it changed
 #define MIXER_PLAYER 0            // (the player whose mixer the game applies)
-#define MUSIC "MusicVolume"       // the mixer's Music volume
+enum { MUSIC, GUITAR, BASS, LEVELS };  // the mixer's levels set here: the profile's options, and their sliders
+static const struct {
+    const char *option, *slider;
+} MIXER[LEVELS] = {{"MusicVolume", "musicVolume"}, {"GuitarVolume", "guitarVolume"}, {"BassVolume", "bassVolume"}};
 #define KEYS_WAITING 64
 static const struct {
     const char *name;
@@ -240,10 +245,10 @@ static int g_to_pause, g_to_resume;  // asked for (on the game's thread, unlocke
 static int g_to_riff, g_riff_waited;  // Riff Repeater asked to open, and for how many frames it's waited
 static int g_keys[KEYS_WAITING], g_keys_waiting;  // keys to type (KEYS' indices), the first next
 static int g_key_down = -1;  // a key pressed last frame (on the game's thread): let go this one
-// The game's Music volume: as last read (-1: not yet, or it can't be), to be set (-1: not), and asked for (read on
-// the game's thread, only then: nothing's asked of Wwise while nobody asks)
-static float g_music = -1.0f, g_music_to = -1.0f;
-static int g_music_asked;
+// The game's mixer's levels (MIXER): as last read (-1: not yet, or it can't be), to be set (-1: not), and asked for
+// (read on the game's thread, only then: nothing's asked of Wwise while nobody asks)
+static float g_level[LEVELS] = {-1.0f, -1.0f, -1.0f}, g_level_to[LEVELS] = {-1.0f, -1.0f, -1.0f};
+static int g_levels_asked;
 
 static int speed_pre(void *c, void *user) {
     (void)user;
@@ -991,21 +996,21 @@ static int wwise(void) {
     return g_call_guest && *(unsigned char *)(g_slide + AK_READY);
 }
 
-// (On the game's thread.) The game's Music volume as its mixer has it; -1 if it can't be asked (no profile yet)
-static float music(void) {
+// (On the game's thread.) A level of the game's mixer (MIXER) as it has it; -1 if it can't be asked (no profile yet)
+static float mixer_level(int which) {
     static float value;  // (not on this stack: the game's code writes it)
     if (!wwise() || !game_settings())
         return -1.0f;
     value = -1.0f;
-    uint64_t xmm0 = 0, args[3] = {MIXER_PLAYER, (uintptr_t)MUSIC, (uintptr_t)&value};
+    uint64_t xmm0 = 0, args[3] = {MIXER_PLAYER, (uintptr_t)MIXER[which].option, (uintptr_t)&value};
     return g_call_guest(g_slide + OPTION_FLOAT, args, 3, NULL, 0, &xmm0) & 0xff ? value : -1.0f;
 }
 
-// (On the game's thread.) The game's Music volume set, as its mixer menu sets it
-static void set_music(float level) {
-    if (music() < 0.0f)
+// (On the game's thread.) A level of the game's mixer set, as its mixer menu sets it
+static void set_mixer_level(int which, float level) {
+    if (mixer_level(which) < 0.0f)
         return;
-    uint64_t xmm0 = 0, bits = 0, args[2] = {MIXER_PLAYER, (uintptr_t)MUSIC};
+    uint64_t xmm0 = 0, bits = 0, args[2] = {MIXER_PLAYER, (uintptr_t)MIXER[which].option};
     memcpy(&bits, &level, sizeof level);  // (a float: the low 32 bits of xmm0)
     g_call_guest(g_slide + SET_OPTION_FLOAT, args, 2, &bits, 1, &xmm0);
 }
@@ -1099,8 +1104,8 @@ static uintptr_t song_list(void) {
 // The game's mixer menu (its screen, MIXER_SCREEN), while it's open: an object of its own (MIXER_CLASS), found in the
 // game's memory by its class, as the song list is. Its sliders are objects too (SLIDER_CLASS), kept by the menu in a
 // map by their keys (MIXER_KEYS, in the order of their names, MIXER_SLIDERS). A slider given a value as its own
-// handling of the arrow keys gives it one (SLIDER_SET, then SLIDER_SHOW) moves, its number with it: done to the Music
-// slider after the Music volume is set here, the open menu shows it.
+// handling of the arrow keys gives it one (SLIDER_SET, then SLIDER_SHOW) moves, its number with it: done to a
+// level's slider after it's set here, the open menu shows it.
 #define MIXER_SCREEN "MixerMenu"
 #define MIXER_CLASS 0x10180c938
 #define MIXER_SLIDERS 0x308   // a vector of its sliders' names (NAME_SIZE-byte strings: musicVolume, guitarVolume...)
@@ -1109,7 +1114,6 @@ static uintptr_t song_list(void) {
 #define MIXER_MAP 0x88        // the map: its sliders by their keys
 #define MAP_FIND 0x1002e6380  // (map, key) -> where it is in it; the map itself: not in it
 #define MAP_AT 0x1002e5df0    // (map, key) -> where its slider's pointer is (added, if it weren't there)
-#define MUSIC_SLIDER "musicVolume"
 #define SLIDER_CLASS 0x101803f70
 #define SLIDER_SET 0x100521ab0   // (slider, bool even if it's the same, float value): its value, and its number
 #define SLIDER_SHOW 0x100521ca0  // (slider): its handle where its value is
@@ -1199,15 +1203,15 @@ static uintptr_t slider_named(const char *name, uintptr_t *known) {
     return *known = search.at;
 }
 
-// (On the game's thread, on its screen.) The mixer menu, open, with its Music slider at a level
-static void show_in_mixer(float level) {
+// (On the game's thread, on its screen.) The mixer menu, open, with a slider of its (MIXER's) at a level
+static void show_in_mixer(int which, float level) {
     uintptr_t menu = g_mixer, names[2], keys[2];
     if (!menu || !is_mixer(menu) || !peek(menu + MIXER_SLIDERS, names, sizeof names) ||
         !peek(menu + MIXER_KEYS, keys, sizeof keys))
         return;
     for (uintptr_t i = 0; i < (names[1] - names[0]) / NAME_SIZE; i++) {
         char name[KEY_MOST];
-        if (game_string(names[0] + i * NAME_SIZE, name) != 0 || strcmp(name, MUSIC_SLIDER))
+        if (game_string(names[0] + i * NAME_SIZE, name) != 0 || strcmp(name, MIXER[which].slider))
             continue;
         uint64_t xmm0 = 0, class = 0, args[2] = {menu + MIXER_MAP, keys[0] + i * NAME_SIZE};
         if (g_call_guest(g_slide + MAP_FIND, args, 2, NULL, 0, &xmm0) == menu + MIXER_MAP)
@@ -1909,8 +1913,12 @@ static int frame_pre(void *c, void *user) {
     memcpy(g_screen, screen, sizeof g_screen);
     int to_pause = g_to_pause && ready, to_resume = g_to_resume && ready, key = -1;
     g_to_pause = g_to_resume = 0;
-    float music_to = ready ? g_music_to : -1.0f;  // (kept for once it's ready)
-    int music_asked = ready && (g_music_asked || music_to >= 0.0f);
+    float level_to[LEVELS], level_now[LEVELS];
+    int levels_asked = ready && g_levels_asked;
+    for (int i = 0; i < LEVELS; i++) {
+        level_to[i] = ready ? g_level_to[i] : -1.0f;  // (kept for once it's ready)
+        levels_asked |= level_to[i] >= 0.0f;
+    }
     if (to_resume && ends_with(screen, "_Pause") && key_waiting(ESCAPE) == 0)
         fprintf(stderr, LOG_PREFIX "resumed (Escape on %s)\n", screen);
     if (g_key_down < 0 && g_keys_waiting && ready) {  // (one at a time: pressed a frame, then let go)
@@ -1934,17 +1942,22 @@ static int frame_pre(void *c, void *user) {
     }
     if (to_pause)
         pause_song();
-    if (music_to >= 0.0f) {
-        set_music(music_to);
-        if (!strcmp(screen, MIXER_SCREEN))
-            show_in_mixer(music_to);
+    for (int i = 0; i < LEVELS; i++) {
+        if (level_to[i] >= 0.0f) {
+            set_mixer_level(i, level_to[i]);
+            if (!strcmp(screen, MIXER_SCREEN))
+                show_in_mixer(i, level_to[i]);
+        }
+        level_now[i] = levels_asked ? mixer_level(i) : -1.0f;
     }
-    float music_now = music_asked ? music() : -1.0f;
     pthread_mutex_lock(&g_lock);
-    if (music_asked) {
-        g_music = music_now, g_music_asked = 0;
-        if (g_music_to == music_to)  // (not set again meanwhile)
-            g_music_to = -1.0f;
+    if (levels_asked) {
+        g_levels_asked = 0;
+        for (int i = 0; i < LEVELS; i++) {
+            g_level[i] = level_now[i];
+            if (g_level_to[i] == level_to[i])  // (not set again meanwhile)
+                g_level_to[i] = -1.0f;
+        }
     }
     int to_focus = g_to_focus && ready && !strcmp(screen, SONG_LIST_SCREEN);
     char focus_to[KEY_MOST];
@@ -1991,7 +2004,7 @@ static int frame_pre(void *c, void *user) {
         fprintf(stderr, LOG_PREFIX "Riff Repeater not opened: no song playing (%s)\n", screen[0] ? screen : "-");
     if (open_riff)
         open_riff_repeater();
-    if ((music_asked || set) && ready && game_settings()) {  // (its speed, whoever set it: its own slider too)
+    if ((levels_asked || set) && ready && game_settings()) {  // (its speed, whoever set it: its own slider too)
         uint64_t xmm0 = 0, args[2] = {game_settings(), (uint64_t)player};
         float now = 0.0f;
         g_call_guest(g_slide + RIFF_SPEED, args, 2, NULL, 0, &xmm0);
@@ -2224,16 +2237,17 @@ static void state(char *out, size_t size) {
     int riff = g_on && g_first >= 0 && g_made_a == g_a && g_made_b == g_b;
     if (riff)
         snprintf(made, sizeof made, "%d-%d", g_first + 1, g_last + 1);
-    char music_said[24] = "-";
-    float level = g_music_to >= 0.0f ? g_music_to : g_music;  // (being set: as it will be)
-    if (level >= 0.0f)
-        snprintf(music_said, sizeof music_said, "%g", level);
-    g_music_asked = 1;  // (read again on the game's thread, for the answer after)
+    char said[LEVELS][24];
+    for (int i = 0; i < LEVELS; i++) {
+        float level = g_level_to[i] >= 0.0f ? g_level_to[i] : g_level[i];  // (being set: as it will be)
+        snprintf(said[i], sizeof said[i], level >= 0.0f ? "%g" : "-", level);
+    }
+    g_levels_asked = 1;  // (read again on the game's thread, for the answer after)
     parts_map *parts = atomic_load(&g_parts);
     snprintf(out, size, "riffloop hook=%d riff=%d loop=%s %s phrases=%s speed=%g accel=%d passes=%d screen=%s keys=%d "
-             "music=%s parts=%u:%u", g_hooked, riff, loop, seen, made, g_to_set || g_speed_now < 0.0f ? g_speed : g_speed_now,
+             "music=%s guitar=%s,%s parts=%u:%u", g_hooked, riff, loop, seen, made, g_to_set || g_speed_now < 0.0f ? g_speed : g_speed_now,
              g_to_set || g_accelerator_now < 0 ? g_accelerator : g_accelerator_now, g_passes,
-             g_screen[0] ? g_screen : "-", g_keys_waiting, music_said, parts ? parts->id : 0,
+             g_screen[0] ? g_screen : "-", g_keys_waiting, said[MUSIC], said[GUITAR], said[BASS], parts ? parts->id : 0,
              atomic_load(&g_parts_mixed));
     pthread_mutex_unlock(&g_lock);
 }
@@ -2300,7 +2314,21 @@ static int command(const char *text) {
         if (on_mixer)
             mixer_menu();  // (found here, off the game's thread, for it to show the change)
         pthread_mutex_lock(&g_lock);
-        g_music_to = level;
+        g_level_to[MUSIC] = level;
+        pthread_mutex_unlock(&g_lock);
+        return 0;
+    }
+    float bass;
+    if (sscanf(text, "guitar %f %f %c", &level, &bass, &extra) == 2) {
+        if (!(level >= 0.0f && level <= 100.0f && bass >= 0.0f && bass <= 100.0f))
+            return -1;
+        pthread_mutex_lock(&g_lock);
+        int on_mixer = !strcmp(g_screen, MIXER_SCREEN);
+        pthread_mutex_unlock(&g_lock);
+        if (on_mixer)
+            mixer_menu();
+        pthread_mutex_lock(&g_lock);
+        g_level_to[GUITAR] = level, g_level_to[BASS] = bass;
         pthread_mutex_unlock(&g_lock);
         return 0;
     }
