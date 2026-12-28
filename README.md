@@ -830,8 +830,14 @@ They go out on a MIDI source of its own, **Rocksmith Tones**, which dnafx-preset
 
 It uses RS Companion's own rules (ported in `rig.py`) and its `presets.json` and `rscompanion.json`, if they're in
 `~/Library/Application Support/rs-mac-companion` (or `$RS_COMPANION_DATA`). Without them every tone is Clean. It has
-been checked against 31 of RS Companion's messages. Run it as an RS Re-ARMed sidekick, beside dnafx-preset's
-listener.
+been checked against 31 of RS Companion's messages.
+
+**Start the tone switching with rs-keylights** (**Guitar** card, **Guitar pedal**; off until you tick it) runs both while
+the page's program runs, so nothing else has to start them. It needs dnafx-preset installed as above. The listener gets
+the tone map and program map of its line in RS Re-ARMed's `sidekicks.conf`, if there's one. If either program is
+running already, started by sidekicks or by hand, it isn't started again, and one that rs-keylights started stops within
+a few seconds of the other being seen. Their output is in RS Re-ARMed's `logs` folder (`sidekick-song-tones.log`,
+`sidekick-dnafx-preset.log`).
 
 ### Rocksmith's own tones on the pedal
 
