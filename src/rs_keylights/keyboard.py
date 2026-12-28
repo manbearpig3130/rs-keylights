@@ -439,7 +439,10 @@ def _default_midi_out() -> MidiOutputProtocol:
     midi_out = getattr(rtmidi, "MidiOut", None)
     if not callable(midi_out):
         raise KeyboardError("python-rtmidi has no MidiOut on this platform")
-    return cast(MidiOutputProtocol, midi_out())
+    try:
+        return cast(MidiOutputProtocol, midi_out())
+    except Exception as exc:  # (no MIDI here, or not for this user: /dev/snd/seq)
+        raise KeyboardError(f"MIDI isn't available: {exc}") from exc
 
 
 class PortLister:
